@@ -12,7 +12,30 @@ export function useDocumentTitle(title: string): void {
   }, [title]);
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 export function Header() {
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    return () => window.removeEventListener("beforeinstallprompt", handler);
+  }, []);
+
+  const handleInstall = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    setInstallPrompt(null);
+  };
+
   return (
     <header className="site-header">
       <div className="site-header__inner">
@@ -28,20 +51,27 @@ export function Header() {
           </span>
           <span className="logo__text">Eddysports</span>
         </Link>
-        <nav className="site-nav" aria-label="Primary">
-          <NavLink to="/" end className={navClass}>
-            Scores
-          </NavLink>
-          <NavLink to="/table" className={navClass}>
-            Table
-          </NavLink>
-          <NavLink to="/watch" className={navClass}>
-            Watch
-          </NavLink>
-          <NavLink to="/leagues" className={navClass}>
-            Leagues
-          </NavLink>
-        </nav>
+        <div className="site-header__right">
+          <nav className="site-nav" aria-label="Primary">
+            <NavLink to="/" end className={navClass}>
+              Scores
+            </NavLink>
+            <NavLink to="/table" className={navClass}>
+              Table
+            </NavLink>
+            <NavLink to="/watch" className={navClass}>
+              Watch
+            </NavLink>
+            <NavLink to="/leagues" className={navClass}>
+              Leagues
+            </NavLink>
+          </nav>
+          {installPrompt && (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={handleInstall}>
+              Install
+            </button>
+          )}
+        </div>
       </div>
     </header>
   );

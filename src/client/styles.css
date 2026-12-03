@@ -173,6 +173,12 @@ code {
   text-transform: uppercase;
 }
 
+.site-header__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .site-nav {
   display: flex;
   align-items: center;
@@ -208,8 +214,12 @@ code {
     row-gap: 10px;
   }
 
-  .site-nav {
+  .site-header__right {
     width: 100%;
+  }
+
+  .site-nav {
+    flex: 1;
   }
 
   .site-nav a {
