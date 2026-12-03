@@ -1,35 +1,10 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { type FeedState, isLive, type MatchItem, type TeamInfo } from "../shared/types";
+import { isLive, type MatchItem, type TeamInfo } from "../shared/types";
 import { formatTime, hasScore, scoreText, statusLabel, statusText } from "./format";
-
-const BADGE_LABELS: Record<FeedState, string> = {
-  demo: "Demo data",
-  live: "Live updates",
-  cached: "Cached",
-  unavailable: "Feed unavailable",
-};
 
 const navClass = ({ isActive }: { isActive: boolean }): string | undefined =>
   isActive ? "is-active" : undefined;
-
-export function useTicker(intervalMs = 10_000): number {
-  const [tick, setTick] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setTick(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return tick;
-}
-
-export function relativeTime(isoDate: string | null, nowMs: number): string | null {
-  if (!isoDate) return null;
-  const seconds = Math.max(0, Math.round((nowMs - Date.parse(isoDate)) / 1000));
-  if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.round(seconds / 60);
-  return minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`;
-}
 
 export function useDocumentTitle(title: string): void {
   useEffect(() => {
@@ -37,40 +12,17 @@ export function useDocumentTitle(title: string): void {
   }, [title]);
 }
 
-export function FeedBadge({
-  state,
-  updatedAt,
-}: {
-  state: FeedState | null;
-  updatedAt: string | null;
-}) {
-  const nowMs = useTicker();
-  const rel = state === "live" ? relativeTime(updatedAt, nowMs) : null;
-  return (
-    <span className={`badge badge--${state ?? "loading"}`} role="status">
-      {state ? BADGE_LABELS[state] : "Loading…"}
-      {rel ? ` · ${rel}` : ""}
-    </span>
-  );
-}
-
-export function Header({
-  state,
-  updatedAt,
-}: {
-  state: FeedState | null;
-  updatedAt: string | null;
-}) {
+export function Header() {
   return (
     <header className="site-header">
       <div className="site-header__inner">
         <Link to="/" className="logo" aria-label="Eddysports — scores">
           <span className="logo__mark" aria-hidden="true">
             <svg viewBox="0 0 26 26" width="26" height="26" fill="none">
-              <rect width="26" height="26" rx="7" fill="#FFCE45" />
+              <rect width="26" height="26" rx="7" fill="currentColor" />
               <path
                 d="M7 6h12v3.2H10.6v2.2h6.8v3.1h-6.8v2.3H19V20H7z"
-                fill="#0B0E13"
+                fill="#070B12"
               />
             </svg>
           </span>
@@ -90,7 +42,6 @@ export function Header({
             Leagues
           </NavLink>
         </nav>
-        <FeedBadge state={state} updatedAt={updatedAt} />
       </div>
     </header>
   );
@@ -100,28 +51,7 @@ export function Footer() {
   return (
     <footer className="site-footer">
       <div className="site-footer__inner">
-        <p>
-          <strong>Eddysports</strong> — scores, fixtures and official highlights.
-        </p>
-        <p>
-          Hero photo:{" "}
-          <a
-            href="https://unsplash.com/photos/a-crowded-football-stadium-at-night-with-many-spectators-YgY5HRhgJKA"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Ali Nuredini
-          </a>{" "}
-          via Unsplash. Match data:{" "}
-          <a
-            href="https://www.football-data.org/"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Football-Data.org
-          </a>
-          . Videos are embedded from official YouTube channels.
-        </p>
+        <span>© {new Date().getFullYear()} Eddysports</span>
       </div>
     </footer>
   );

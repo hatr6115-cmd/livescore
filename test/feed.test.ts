@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CACHE_TTL_MS, createFeed } from "../src/server/feed";
+import { CACHE_TTL_MS, createFeed, FORCE_REFRESH_MIN_AGE_MS } from "../src/server/feed";
 
 test("returns demo fixtures when no Football-Data.org token is set", async () => {
   const feed = createFeed({ now: () => Date.UTC(2026, 11, 3, 14, 0, 0) });
@@ -55,10 +55,17 @@ test("fetches live Football-Data.org matches, caches them, and falls back to cac
   assert.equal(feed.stats().upstreamCalls, 1);
 
   // Within cache TTL -> should not hit upstream again
-  clock += 5_000;
+  clock += 1_000;
   const second = await feed.getMatches(120);
   assert.equal(second.payload.state, "live");
   assert.equal(feed.stats().upstreamCalls, 1);
+
+  // Manual forceFresh past min guard -> fetches fresh upstream immediately
+  clock += FORCE_REFRESH_MIN_AGE_MS;
+  const forced = await feed.getMatches(120, true);
+  assert.equal(forced.payload.state, "live");
+  assert.equal(forced.cacheControl, "no-store");
+  assert.equal(feed.stats().upstreamCalls, 2);
 
   // Past cache TTL + upstream error -> falls back to cached
   clock += CACHE_TTL_MS;

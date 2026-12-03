@@ -15,7 +15,11 @@ function parseTzOffset(raw: string | undefined): number {
 const api = new Hono()
   .get("/health", (c) => c.json({ ok: true, mode: feed.mode() }))
   .get("/matches", async (c) => {
-    const { payload, status, cacheControl } = await feed.getMatches(parseTzOffset(c.req.query("tz")));
+    const fresh = c.req.query("fresh") === "1";
+    const { payload, status, cacheControl } = await feed.getMatches(
+      parseTzOffset(c.req.query("tz")),
+      fresh,
+    );
     return c.json(payload, status, { "Cache-Control": cacheControl });
   })
   .get("/matches/:id", async (c) => {
@@ -23,7 +27,8 @@ const api = new Hono()
     if (!Number.isInteger(matchId) || matchId <= 0) {
       return c.json({ error: "Invalid match id" }, 400);
     }
-    const { payload, status, cacheControl } = await feed.getMatchDetail(matchId);
+    const fresh = c.req.query("fresh") === "1";
+    const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
     return c.json(payload, status, { "Cache-Control": cacheControl });
   })
   .get("/standings", async (c) => {
@@ -34,7 +39,8 @@ const api = new Hono()
       return c.json({ error: "Unknown competition" }, 400);
     }
 
-    const { payload, status, cacheControl } = await standings.getStandings(codes);
+    const fresh = c.req.query("fresh") === "1";
+    const { payload, status, cacheControl } = await standings.getStandings(codes, fresh);
     return c.json(payload, status, { "Cache-Control": cacheControl });
   });
 

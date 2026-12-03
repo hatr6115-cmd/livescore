@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   COMPETITIONS,
@@ -195,6 +195,7 @@ export function TablePage() {
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [clubFilter, setClubFilter] = useState("");
+  const forceFreshRef = useRef(false);
 
   const { payload: feedPayload } = useFeed();
 
@@ -205,14 +206,17 @@ export function TablePage() {
     }
   }, [searchParams, competition]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback((fresh = true) => {
+    forceFreshRef.current = fresh;
     setRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    const fresh = forceFreshRef.current;
+    forceFreshRef.current = false;
     setLoading(true);
-    fetchStandings(competition, controller.signal)
+    fetchStandings(competition, controller.signal, fresh)
       .then((next) => {
         if (!controller.signal.aborted) setPayload(next);
       })
@@ -225,7 +229,7 @@ export function TablePage() {
   }, [competition, refreshTick]);
 
   useEffect(() => {
-    const timer = setInterval(reload, POLL_INTERVAL_MS);
+    const timer = setInterval(() => reload(false), POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [reload]);
 
@@ -269,27 +273,25 @@ export function TablePage() {
         <div className="notice notice--error" role="alert">
           <div>
             <strong>Standings are unavailable right now.</strong>
-            <p>
-              {payload.error ?? "The Eddysports API could not be reached."} No sample tables are
-              shown in place of real ones.
-            </p>
+            <p>{payload.error ?? "The Eddysports API could not be reached."}</p>
           </div>
-          <button type="button" className="btn" onClick={reload} disabled={loading}>
+          <button type="button" className="btn btn--sm" onClick={() => reload(true)} disabled={loading}>
             {loading ? "Trying…" : "Try again"}
           </button>
         </div>
-      ) : payload ? (
+      ) : payload && payload.state !== "live" ? (
         <div className={`notice notice--${payload.state}`}>
           <p>{payload.message}</p>
-          <button type="button" className="btn btn--ghost" onClick={reload} disabled={loading}>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => reload(true)}
+            disabled={loading}
+          >
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
-      ) : (
-        <div className="notice notice--loading" role="status">
-          <p>Loading the league table…</p>
-        </div>
-      )}
+      ) : null}
 
       {loading && !activeTable ? (
         <SkeletonList rows={10} />
@@ -297,28 +299,38 @@ export function TablePage() {
         <>
           <div className="table-header-row">
             <h2 className="table-title">{currentComp.name}</h2>
-            <div className="search-box search-box--compact">
-              <label className="sr-only" htmlFor="club-filter">
-                Filter clubs
-              </label>
-              <input
-                id="club-filter"
-                type="search"
-                className="search-input"
-                placeholder="Filter clubs…"
-                value={clubFilter}
-                onChange={(e) => setClubFilter(e.target.value)}
-              />
-              {clubFilter && (
-                <button
-                  type="button"
-                  className="search-clear"
-                  aria-label="Clear club filter"
-                  onClick={() => setClubFilter("")}
-                >
-                  ×
-                </button>
-              )}
+            <div className="table-actions">
+              <div className="search-box search-box--compact">
+                <label className="sr-only" htmlFor="club-filter">
+                  Filter clubs
+                </label>
+                <input
+                  id="club-filter"
+                  type="search"
+                  className="search-input"
+                  placeholder="Filter clubs…"
+                  value={clubFilter}
+                  onChange={(e) => setClubFilter(e.target.value)}
+                />
+                {clubFilter && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="Clear club filter"
+                    onClick={() => setClubFilter("")}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => reload(true)}
+                disabled={loading}
+              >
+                {loading ? "Syncing…" : "Refresh"}
+              </button>
             </div>
           </div>
 

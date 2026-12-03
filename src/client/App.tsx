@@ -5,10 +5,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
-import type { MatchesPayload } from "../shared/types";
+import { isLive, type MatchesPayload } from "../shared/types";
 import { fetchMatches } from "./api";
 import { Footer, Header } from "./components";
 import { LeaguesPage } from "./pages/LeaguesPage";
@@ -19,11 +20,12 @@ import { WatchPage } from "./pages/WatchPage";
 interface FeedContextValue {
   payload: MatchesPayload | null;
   loading: boolean;
-  reload: () => void;
+  reload: (forceFresh?: boolean) => void;
 }
 
 const FeedContext = createContext<FeedContextValue | null>(null);
-const POLL_INTERVAL_MS = 30_000;
+const LIVE_POLL_MS = 10_000;
+const IDLE_POLL_MS = 20_000;
 
 export function useFeed(): FeedContextValue {
   const ctx = useContext(FeedContext);
@@ -35,17 +37,26 @@ function FeedProvider({ children }: { children: ReactNode }) {
   const [payload, setPayload] = useState<MatchesPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  const forceNextRef = useRef(false);
+  const lastFetchedAtRef = useRef(0);
 
-  const reload = useCallback(() => {
+  const reload = useCallback((forceFresh = false) => {
+    if (forceFresh) forceNextRef.current = true;
     setRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    const forceFresh = forceNextRef.current;
+    forceNextRef.current = false;
+
     setLoading(true);
-    fetchMatches(controller.signal)
+    fetchMatches(controller.signal, forceFresh)
       .then((next) => {
-        if (!controller.signal.aborted) setPayload(next);
+        if (!controller.signal.aborted) {
+          setPayload(next);
+          lastFetchedAtRef.current = Date.now();
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -55,9 +66,28 @@ function FeedProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [refreshTick]);
 
+  const hasLiveMatches = useMemo(
+    () => (payload?.matches ?? []).some((m) => isLive(m.status)),
+    [payload],
+  );
+
   useEffect(() => {
-    const timer = setInterval(reload, POLL_INTERVAL_MS);
+    const interval = hasLiveMatches ? LIVE_POLL_MS : IDLE_POLL_MS;
+    const timer = setInterval(() => reload(false), interval);
     return () => clearInterval(timer);
+  }, [hasLiveMatches, reload]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastFetchedAtRef.current >= 5_000
+      ) {
+        reload(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [reload]);
 
   const value = useMemo(() => ({ payload, loading, reload }), [payload, loading, reload]);
@@ -87,10 +117,9 @@ function NotFoundPage() {
 }
 
 function Shell() {
-  const { payload } = useFeed();
   return (
     <>
-      <Header state={payload?.state ?? null} updatedAt={payload?.fetchedAt ?? null} />
+      <Header />
       <main id="main">
         <Routes>
           <Route path="/" element={<ScoresPage />} />

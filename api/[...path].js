@@ -376,7 +376,8 @@ function numOrNull(value) {
 
 // src/server/feed.ts
 var MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
-var CACHE_TTL_MS = 3e4;
+var CACHE_TTL_MS = 8e3;
+var FORCE_REFRESH_MIN_AGE_MS = 2e3;
 var WINDOW_PAST_DAYS = 2;
 var WINDOW_FUTURE_DAYS = 4;
 var UPSTREAM_PAST_DAYS = 3;
@@ -490,7 +491,7 @@ function createFeed(deps = {}) {
     cache = entry;
     return entry;
   }
-  async function getMatches(tzOffsetMinutes) {
+  async function getMatches(tzOffsetMinutes, forceFresh = false) {
     const currentMs = now();
     const today = dateKeyAtOffset(currentMs, tzOffsetMinutes);
     const windowStart = addDaysKey(today, -WINDOW_PAST_DAYS);
@@ -506,11 +507,11 @@ function createFeed(deps = {}) {
           message: "Sample fixtures \u2014 no live scores are connected."
         },
         status: 200,
-        cacheControl: "public, s-maxage=60"
+        cacheControl: "no-store"
       };
     }
     const range = buildRange(currentMs);
-    const liveCacheControl = "public, s-maxage=30";
+    const liveCacheControl = "no-store";
     const liveMessage = "Live scores from Football-Data.org.";
     const respond = (entry, state, message, cacheControl, error) => ({
       payload: {
@@ -524,7 +525,8 @@ function createFeed(deps = {}) {
       status: 200,
       cacheControl
     });
-    if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < CACHE_TTL_MS) {
+    const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
+    if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < maxCacheAge) {
       return respond(cache, "live", liveMessage, liveCacheControl);
     }
     try {
@@ -576,17 +578,18 @@ function createFeed(deps = {}) {
     detailCache.set(matchId, entry);
     return entry;
   }
-  async function getMatchDetail(matchId) {
+  async function getMatchDetail(matchId, forceFresh = false) {
     if (!token) {
       return {
         payload: { state: "demo", detail: null, fetchedAt: null },
         status: 200,
-        cacheControl: "public, s-maxage=60"
+        cacheControl: "no-store"
       };
     }
     const currentMs = now();
     const cached = detailCache.get(matchId);
-    if (cached && currentMs - cached.fetchedAt < CACHE_TTL_MS) {
+    const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
+    if (cached && currentMs - cached.fetchedAt < maxCacheAge) {
       return {
         payload: {
           state: "live",
@@ -594,7 +597,7 @@ function createFeed(deps = {}) {
           fetchedAt: new Date(cached.fetchedAt).toISOString()
         },
         status: 200,
-        cacheControl: "public, s-maxage=30"
+        cacheControl: "no-store"
       };
     }
     try {
@@ -613,7 +616,7 @@ function createFeed(deps = {}) {
           fetchedAt: new Date(entry.fetchedAt).toISOString()
         },
         status: 200,
-        cacheControl: "public, s-maxage=30"
+        cacheControl: "no-store"
       };
     } catch {
       if (cached) {
@@ -624,7 +627,7 @@ function createFeed(deps = {}) {
             fetchedAt: new Date(cached.fetchedAt).toISOString()
           },
           status: 200,
-          cacheControl: "public, s-maxage=30"
+          cacheControl: "no-store"
         };
       }
       return {
@@ -644,7 +647,7 @@ function createFeed(deps = {}) {
 
 // src/server/standings.ts
 var STANDINGS_ENDPOINT = "https://api.football-data.org/v4/competitions";
-var STANDINGS_CACHE_TTL_MS = 6e4;
+var STANDINGS_CACHE_TTL_MS = 3e4;
 function normalizeTable(raw, code) {
   const body = raw;
   const groups = Array.isArray(body?.standings) ? body.standings : [];
@@ -707,7 +710,7 @@ function createStandings(deps = {}) {
     inFlight.set(code, promise);
     return promise;
   }
-  async function getStandings(codes) {
+  async function getStandings(codes, forceFresh = false) {
     if (!token) {
       return {
         payload: {
@@ -717,17 +720,18 @@ function createStandings(deps = {}) {
           message: "Sample standings \u2014 no live data is connected."
         },
         status: 200,
-        cacheControl: "public, s-maxage=60"
+        cacheControl: "no-store"
       };
     }
     const currentMs = now();
     const tables = [];
     let usedCache = false;
     let uncachedError = null;
+    const maxCacheAge = forceFresh ? 3e3 : STANDINGS_CACHE_TTL_MS;
     await Promise.all(
       codes.map(async (code) => {
         const entry = cache.get(code);
-        if (entry && currentMs - entry.fetchedAt < STANDINGS_CACHE_TTL_MS) {
+        if (entry && currentMs - entry.fetchedAt < maxCacheAge) {
           tables.push(entry.table);
           return;
         }
@@ -766,7 +770,7 @@ function createStandings(deps = {}) {
         message: usedCache ? "The upstream feed is unavailable \u2014 showing the last successful update." : "League tables from Football-Data.org."
       },
       status: 200,
-      cacheControl: usedCache ? "public, s-maxage=30" : "public, s-maxage=60"
+      cacheControl: "no-store"
     };
   }
   return {
@@ -783,14 +787,19 @@ function parseTzOffset(raw) {
   return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
 }
 var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() })).get("/matches", async (c) => {
-  const { payload, status, cacheControl } = await feed.getMatches(parseTzOffset(c.req.query("tz")));
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await feed.getMatches(
+    parseTzOffset(c.req.query("tz")),
+    fresh
+  );
   return c.json(payload, status, { "Cache-Control": cacheControl });
 }).get("/matches/:id", async (c) => {
   const matchId = Number(c.req.param("id"));
   if (!Number.isInteger(matchId) || matchId <= 0) {
     return c.json({ error: "Invalid match id" }, 400);
   }
-  const { payload, status, cacheControl } = await feed.getMatchDetail(matchId);
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 }).get("/standings", async (c) => {
   const rawComp = c.req.query("competition");
@@ -798,7 +807,8 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
   if (!codes.every(isCompetitionCode)) {
     return c.json({ error: "Unknown competition" }, 400);
   }
-  const { payload, status, cacheControl } = await standings.getStandings(codes);
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await standings.getStandings(codes, fresh);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 });
 var app = new Hono();

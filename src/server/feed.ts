@@ -14,7 +14,8 @@ import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizer
 
 const MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
 
-export const CACHE_TTL_MS = 30_000;
+export const CACHE_TTL_MS = 8_000;
+export const FORCE_REFRESH_MIN_AGE_MS = 2_000;
 export const WINDOW_PAST_DAYS = 2;
 export const WINDOW_FUTURE_DAYS = 4;
 
@@ -232,7 +233,7 @@ export function createFeed(deps: FeedDependencies = {}) {
     return entry;
   }
 
-  async function getMatches(tzOffsetMinutes: number): Promise<FeedResponse> {
+  async function getMatches(tzOffsetMinutes: number, forceFresh = false): Promise<FeedResponse> {
     const currentMs = now();
     const today = dateKeyAtOffset(currentMs, tzOffsetMinutes);
     const windowStart = addDaysKey(today, -WINDOW_PAST_DAYS);
@@ -249,12 +250,12 @@ export function createFeed(deps: FeedDependencies = {}) {
           message: "Sample fixtures — no live scores are connected.",
         },
         status: 200,
-        cacheControl: "public, s-maxage=60",
+        cacheControl: "no-store",
       };
     }
 
     const range = buildRange(currentMs);
-    const liveCacheControl = "public, s-maxage=30";
+    const liveCacheControl = "no-store";
     const liveMessage = "Live scores from Football-Data.org.";
 
     const respond = (
@@ -276,7 +277,8 @@ export function createFeed(deps: FeedDependencies = {}) {
       cacheControl,
     });
 
-    if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < CACHE_TTL_MS) {
+    const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
+    if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < maxCacheAge) {
       return respond(cache, "live", liveMessage, liveCacheControl);
     }
 
@@ -334,18 +336,19 @@ export function createFeed(deps: FeedDependencies = {}) {
     return entry;
   }
 
-  async function getMatchDetail(matchId: number): Promise<MatchDetailResponse> {
+  async function getMatchDetail(matchId: number, forceFresh = false): Promise<MatchDetailResponse> {
     if (!token) {
       return {
         payload: { state: "demo", detail: null, fetchedAt: null },
         status: 200,
-        cacheControl: "public, s-maxage=60",
+        cacheControl: "no-store",
       };
     }
 
     const currentMs = now();
     const cached = detailCache.get(matchId);
-    if (cached && currentMs - cached.fetchedAt < CACHE_TTL_MS) {
+    const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
+    if (cached && currentMs - cached.fetchedAt < maxCacheAge) {
       return {
         payload: {
           state: "live",
@@ -353,7 +356,7 @@ export function createFeed(deps: FeedDependencies = {}) {
           fetchedAt: new Date(cached.fetchedAt).toISOString(),
         },
         status: 200,
-        cacheControl: "public, s-maxage=30",
+        cacheControl: "no-store",
       };
     }
 
@@ -373,7 +376,7 @@ export function createFeed(deps: FeedDependencies = {}) {
           fetchedAt: new Date(entry.fetchedAt).toISOString(),
         },
         status: 200,
-        cacheControl: "public, s-maxage=30",
+        cacheControl: "no-store",
       };
     } catch {
       if (cached) {
@@ -384,7 +387,7 @@ export function createFeed(deps: FeedDependencies = {}) {
             fetchedAt: new Date(cached.fetchedAt).toISOString(),
           },
           status: 200,
-          cacheControl: "public, s-maxage=30",
+          cacheControl: "no-store",
         };
       }
       return {

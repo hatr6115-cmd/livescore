@@ -20,12 +20,17 @@ export function unavailablePayload(error: string): MatchesPayload {
   };
 }
 
-export async function fetchMatches(signal?: AbortSignal): Promise<MatchesPayload> {
+export async function fetchMatches(
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<MatchesPayload> {
   const tz = localOffsetMinutes();
+  const suffix = fresh ? `&fresh=1&_=${Date.now()}` : "";
   let res: Response;
   try {
-    res = await fetch(`/api/matches?tz=${tz}`, {
+    res = await fetch(`/api/matches?tz=${tz}${suffix}`, {
       signal,
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
   } catch (err) {
@@ -51,6 +56,7 @@ export async function fetchMatchDetail(
   try {
     const res = await fetch(`/api/matches/${matchId}`, {
       signal,
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
     const body = (await res.json()) as MatchDetailPayload;
@@ -77,13 +83,19 @@ export function unavailableStandings(error: string): StandingsPayload {
 export async function fetchStandings(
   competition: CompetitionCode,
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<StandingsPayload> {
+  const suffix = fresh ? `&fresh=1&_=${Date.now()}` : "";
   let res: Response;
   try {
-    res = await fetch(`/api/standings?competition=${encodeURIComponent(competition)}`, {
-      signal,
-      headers: { Accept: "application/json" },
-    });
+    res = await fetch(
+      `/api/standings?competition=${encodeURIComponent(competition)}${suffix}`,
+      {
+        signal,
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      },
+    );
   } catch (err) {
     if (signal?.aborted) throw err;
     return unavailableStandings("The Eddysports API could not be reached.");

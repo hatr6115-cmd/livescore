@@ -135,12 +135,8 @@ function FeedNotice({
   loading: boolean;
   onReload: () => void;
 }) {
-  if (!payload) {
-    return loading ? (
-      <div className="notice notice--loading" role="status">
-        <p>Loading the match feed…</p>
-      </div>
-    ) : null;
+  if (!payload || payload.state === "live") {
+    return null;
   }
 
   if (payload.state === "unavailable") {
@@ -148,12 +144,9 @@ function FeedNotice({
       <div className="notice notice--error" role="alert">
         <div>
           <strong>Scores are unavailable right now.</strong>
-          <p>
-            {payload.error ?? "The match feed could not be reached."} No sample scores are shown
-            in place of real ones.
-          </p>
+          <p>{payload.error ?? "The match feed could not be reached."}</p>
         </div>
-        <button type="button" className="btn" onClick={onReload} disabled={loading}>
+        <button type="button" className="btn btn--sm" onClick={onReload} disabled={loading}>
           {loading ? "Trying…" : "Try again"}
         </button>
       </div>
@@ -162,17 +155,13 @@ function FeedNotice({
 
   const text =
     payload.state === "demo"
-      ? "Demo mode: these are sample fixtures, not real results. Add a Football-Data.org token on the server to show real scores."
-      : payload.state === "live"
-        ? "Live fixtures and scores from Football-Data.org, refreshed every 30 seconds — a goal appears here within half a minute of it being scored."
-        : `The upstream feed is unavailable. Showing the last successful update${
-            payload.fetchedAt ? ` from ${formatDateTime(payload.fetchedAt)}` : ""
-          }.`;
+      ? "Demo mode: sample fixtures are shown when no live token is configured."
+      : `Showing cached scores${payload.fetchedAt ? ` from ${formatDateTime(payload.fetchedAt)}` : ""}.`;
 
   return (
     <div className={`notice notice--${payload.state}`}>
       <p>{text}</p>
-      <button type="button" className="btn btn--ghost" onClick={onReload} disabled={loading}>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={onReload} disabled={loading}>
         {loading ? "Refreshing…" : "Refresh"}
       </button>
     </div>
@@ -563,7 +552,7 @@ export function ScoresPage() {
       </section>
 
       <div className="container">
-        <FeedNotice payload={payload} loading={loading} onReload={reload} />
+        <FeedNotice payload={payload} loading={loading} onReload={() => reload(true)} />
 
         {!isUnavailable && (
           <>
@@ -600,6 +589,14 @@ export function ScoresPage() {
                 >
                   ★ Pinned ({pinnedCountOnDay}
                   {pinnedIds.length > pinnedCountOnDay ? `/${pinnedIds.length}` : ""})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => reload(true)}
+                  disabled={loading}
+                >
+                  {loading ? "Syncing…" : "Refresh"}
                 </button>
               </div>
 

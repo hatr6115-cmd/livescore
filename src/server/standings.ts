@@ -11,7 +11,7 @@ import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizer
 
 const STANDINGS_ENDPOINT = "https://api.football-data.org/v4/competitions";
 
-export const STANDINGS_CACHE_TTL_MS = 60_000;
+export const STANDINGS_CACHE_TTL_MS = 30_000;
 
 interface RawStandingRow {
   position?: unknown;
@@ -136,7 +136,10 @@ export function createStandings(deps: StandingsDependencies = {}) {
     return promise;
   }
 
-  async function getStandings(codes: CompetitionCode[]): Promise<StandingsResponse> {
+  async function getStandings(
+    codes: CompetitionCode[],
+    forceFresh = false,
+  ): Promise<StandingsResponse> {
     if (!token) {
       return {
         payload: {
@@ -146,7 +149,7 @@ export function createStandings(deps: StandingsDependencies = {}) {
           message: "Sample standings — no live data is connected.",
         },
         status: 200,
-        cacheControl: "public, s-maxage=60",
+        cacheControl: "no-store",
       };
     }
 
@@ -154,11 +157,12 @@ export function createStandings(deps: StandingsDependencies = {}) {
     const tables: CompetitionTable[] = [];
     let usedCache = false;
     let uncachedError: string | null = null;
+    const maxCacheAge = forceFresh ? 3_000 : STANDINGS_CACHE_TTL_MS;
 
     await Promise.all(
       codes.map(async (code) => {
         const entry = cache.get(code);
-        if (entry && currentMs - entry.fetchedAt < STANDINGS_CACHE_TTL_MS) {
+        if (entry && currentMs - entry.fetchedAt < maxCacheAge) {
           tables.push(entry.table);
           return;
         }
@@ -202,7 +206,7 @@ export function createStandings(deps: StandingsDependencies = {}) {
           : "League tables from Football-Data.org.",
       },
       status: 200,
-      cacheControl: usedCache ? "public, s-maxage=30" : "public, s-maxage=60",
+      cacheControl: "no-store",
     };
   }
 
