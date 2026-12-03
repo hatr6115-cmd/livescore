@@ -1,6 +1,8 @@
 import { addDaysKey, dateKeyAtOffset, localOffsetMinutes } from "../shared/dates";
 import type {
+  ClubDetailPayload,
   CompetitionCode,
+  HeadToHeadPayload,
   MatchDetailPayload,
   MatchesPayload,
   ScorersPayload,
@@ -158,5 +160,47 @@ export async function fetchScorers(
       message: "Top scorers are unavailable right now.",
       error: `The Eddysports API returned an unexpected response (HTTP ${res.status}).`,
     };
+  }
+}
+
+export async function fetchMatchHeadToHead(
+  matchId: number,
+  signal?: AbortSignal,
+): Promise<HeadToHeadPayload> {
+  try {
+    const res = await fetch(`/api/matches/${matchId}/head2head`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const body = (await res.json()) as HeadToHeadPayload;
+    if (!body || typeof body.state !== "string") {
+      return { state: "unavailable", h2h: null };
+    }
+    return body;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "unavailable", h2h: null };
+  }
+}
+
+export async function fetchClubDetail(
+  teamId: number,
+  signal?: AbortSignal,
+): Promise<ClubDetailPayload> {
+  try {
+    const res = await fetch(`/api/teams/${teamId}`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const body = (await res.json()) as ClubDetailPayload;
+    if (!body || typeof body.state !== "string") {
+      return { state: "unavailable", club: null };
+    }
+    return body;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "unavailable", club: null };
   }
 }

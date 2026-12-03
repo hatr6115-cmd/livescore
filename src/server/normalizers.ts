@@ -1,6 +1,7 @@
 import type { TeamInfo } from "../shared/types";
 
 export interface RawFootballDataTeam {
+  id?: unknown;
   name?: string | null;
   shortName?: string | null;
   crest?: string | null;
@@ -26,6 +27,7 @@ export function normalizeTeam(team?: RawFootballDataTeam | null): TeamInfo {
       : null;
 
   return {
+    id: numOrNull(team?.id),
     name,
     shortName,
     initials: buildInitials(shortName),

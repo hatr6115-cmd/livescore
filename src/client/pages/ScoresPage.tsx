@@ -8,6 +8,7 @@ import {
 import { addDaysKey } from "../../shared/dates";
 import {
   type CompetitionCode,
+  type HeadToHeadPayload,
   isFinished,
   isLive,
   isUpcoming,
@@ -17,9 +18,10 @@ import {
   type StatusFilter,
   type TeamInfo,
 } from "../../shared/types";
-import { fetchMatchDetail } from "../api";
+import { fetchMatchDetail, fetchMatchHeadToHead } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
+import { ClubModal } from "../ClubModal";
 import { Crest, MatchRow, Modal, SkeletonList, useDocumentTitle } from "../components";
 import {
   matchInvolvesFollowedClub,
@@ -231,6 +233,7 @@ function MatchDetailModal({
   onTogglePin,
   isClubFollowed,
   onToggleFollowClub,
+  onSelectClub,
   onClose,
 }: {
   match: MatchItem;
@@ -239,6 +242,7 @@ function MatchDetailModal({
   onTogglePin: (matchId: number) => void;
   isClubFollowed: (team: TeamInfo) => boolean;
   onToggleFollowClub: (team: TeamInfo) => void;
+  onSelectClub: (team: TeamInfo) => void;
   onClose: () => void;
 }) {
   const comp = COMPETITION_BY_CODE[match.competition];
@@ -247,18 +251,26 @@ function MatchDetailModal({
   const halfTime = match.score.halfTime;
 
   const [extra, setExtra] = useState<MatchDetailPayload | null>(null);
+  const [h2hPayload, setH2hPayload] = useState<HeadToHeadPayload | null>(null);
   const [loadingExtra, setLoadingExtra] = useState(false);
 
   useEffect(() => {
     if (payload.state === "demo") {
       setExtra(null);
+      setH2hPayload(null);
       return;
     }
     const controller = new AbortController();
     setLoadingExtra(true);
-    fetchMatchDetail(match.id, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) setExtra(res);
+    Promise.all([
+      fetchMatchDetail(match.id, controller.signal),
+      fetchMatchHeadToHead(match.id, controller.signal),
+    ])
+      .then(([detailRes, h2hRes]) => {
+        if (!controller.signal.aborted) {
+          setExtra(detailRes);
+          setH2hPayload(h2hRes);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -269,6 +281,7 @@ function MatchDetailModal({
   }, [match.id, payload.state]);
 
   const detail = extra?.detail ?? null;
+  const h2h = h2hPayload?.h2h ?? null;
   const venue = detail?.venue ?? match.venue;
 
   return (
@@ -293,8 +306,15 @@ function MatchDetailModal({
 
         <div className="detail__teams">
           <div className="detail__team">
-            <Crest team={match.home} />
-            <span>{match.home.name}</span>
+            <button
+              type="button"
+              className="detail__team-btn"
+              onClick={() => onSelectClub(match.home)}
+              title={`View ${match.home.shortName} details`}
+            >
+              <Crest team={match.home} />
+              <span>{match.home.name}</span>
+            </button>
             <button
               type="button"
               className={`follow-pill${isClubFollowed(match.home) ? " is-following" : ""}`}
@@ -306,8 +326,15 @@ function MatchDetailModal({
           </div>
           <div className="detail__score">{scoreText(match)}</div>
           <div className="detail__team">
-            <Crest team={match.away} />
-            <span>{match.away.name}</span>
+            <button
+              type="button"
+              className="detail__team-btn"
+              onClick={() => onSelectClub(match.away)}
+              title={`View ${match.away.shortName} details`}
+            >
+              <Crest team={match.away} />
+              <span>{match.away.name}</span>
+            </button>
             <button
               type="button"
               className={`follow-pill${isClubFollowed(match.away) ? " is-following" : ""}`}
@@ -360,6 +387,36 @@ function MatchDetailModal({
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {h2h && h2h.numberOfMatches > 0 && (
+          <div className="detail__section">
+            <h3>Head-to-Head ({h2h.numberOfMatches} meetings)</h3>
+            <div className="h2h-stats">
+              <span>
+                <strong>{h2h.homeWins}</strong> {match.home.shortName}
+              </span>
+              <span className="muted">
+                <strong>{h2h.draws}</strong> Draws
+              </span>
+              <span>
+                <strong>{h2h.awayWins}</strong> {match.away.shortName}
+              </span>
+            </div>
+            {h2h.recentMatches.length > 0 && (
+              <ul className="club-fixtures">
+                {h2h.recentMatches.map((m) => (
+                  <li key={m.id}>
+                    <span className="muted">{formatDateTime(m.utcDate).split(",")[0]}</span>
+                    <span>
+                      {m.home.shortName} vs {m.away.shortName}
+                    </span>
+                    <span className="club-fixtures__score">{scoreText(m)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -445,6 +502,10 @@ export function ScoresPage() {
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [myTeamsOnly, setMyTeamsOnly] = useState(false);
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
+  const [activeClub, setActiveClub] = useState<{
+    team: TeamInfo;
+    competition: CompetitionCode;
+  } | null>(null);
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
   const { followedClubs, isClubFollowed, toggleFollowClub } = useFollowedClubs();
@@ -853,7 +914,23 @@ export function ScoresPage() {
           onTogglePin={togglePin}
           isClubFollowed={isClubFollowed}
           onToggleFollowClub={toggleFollowClub}
+          onSelectClub={(team) => {
+            const comp = activeMatch.competition;
+            setActiveMatch(null);
+            setActiveClub({ team, competition: comp });
+          }}
           onClose={() => setActiveMatch(null)}
+        />
+      )}
+
+      {activeClub && (
+        <ClubModal
+          team={activeClub.team}
+          competition={activeClub.competition}
+          feedMatches={payload?.matches ?? []}
+          followed={isClubFollowed(activeClub.team)}
+          onToggleFollow={toggleFollowClub}
+          onClose={() => setActiveClub(null)}
         />
       )}
     </>

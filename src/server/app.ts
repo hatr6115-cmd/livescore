@@ -4,10 +4,12 @@ import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
 import { createFeed } from "./feed";
 import { createScorers } from "./scorers";
 import { createStandings } from "./standings";
+import { createTeams } from "./teams";
 
 const feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 const standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 const scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
+const teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
 
 function parseTzOffset(raw: string | undefined): number {
   const num = Number(raw);
@@ -31,6 +33,22 @@ const api = new Hono()
     }
     const fresh = c.req.query("fresh") === "1";
     const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/matches/:id/head2head", async (c) => {
+    const matchId = Number(c.req.param("id"));
+    if (!Number.isInteger(matchId) || matchId <= 0) {
+      return c.json({ error: "Invalid match id" }, 400);
+    }
+    const { payload, status, cacheControl } = await feed.getMatchHeadToHead(matchId);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/teams/:id", async (c) => {
+    const teamId = Number(c.req.param("id"));
+    if (!Number.isInteger(teamId) || teamId <= 0) {
+      return c.json({ error: "Invalid team id" }, 400);
+    }
+    const { payload, status, cacheControl } = await teams.getTeamDetail(teamId);
     return c.json(payload, status, { "Cache-Control": cacheControl });
   })
   .get("/standings", async (c) => {

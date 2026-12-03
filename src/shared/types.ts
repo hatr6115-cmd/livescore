@@ -16,6 +16,7 @@ export type FeedState = "demo" | "live" | "cached" | "unavailable";
 export type StatusFilter = "ALL" | "LIVE" | "UPCOMING" | "FINISHED";
 
 export interface TeamInfo {
+  id?: number | null;
   name: string;
   shortName: string;
   initials: string;
@@ -137,6 +138,37 @@ export interface ScorersPayload {
   fetchedAt: string | null;
   message: string;
   error?: string;
+}
+
+export interface HeadToHeadSummary {
+  numberOfMatches: number;
+  totalGoals: number;
+  homeWins: number;
+  draws: number;
+  awayWins: number;
+  recentMatches: MatchItem[];
+}
+
+export interface HeadToHeadPayload {
+  state: "live" | "demo" | "unavailable";
+  h2h: HeadToHeadSummary | null;
+}
+
+export interface ClubDetail {
+  id: number;
+  name: string;
+  shortName: string;
+  crest: string | null;
+  venue: string | null;
+  founded: number | null;
+  clubColors: string | null;
+  coach: string | null;
+  matches: MatchItem[];
+}
+
+export interface ClubDetailPayload {
+  state: "live" | "demo" | "unavailable";
+  club: ClubDetail | null;
 }
 
 export function isLive(status: MatchStatus): boolean {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   COMPETITIONS,
   COMPETITION_BY_CODE,
@@ -18,6 +18,7 @@ import {
 } from "../../shared/types";
 import { fetchScorers, fetchStandings } from "../api";
 import { useFeed } from "../App";
+import { ClubModal } from "../ClubModal";
 import { Crest, SkeletonList, useDocumentTitle } from "../components";
 import { useFollowedClubs } from "../favorites";
 
@@ -84,12 +85,14 @@ function StandingsTable({
   clubFilter,
   isClubFollowed,
   onToggleFollowClub,
+  onSelectClub,
 }: {
   table: CompetitionTable;
   feedMatches: MatchItem[];
   clubFilter: string;
   isClubFollowed: (team: TeamInfo) => boolean;
   onToggleFollowClub: (team: TeamInfo) => void;
+  onSelectClub: (team: TeamInfo) => void;
 }) {
   const query = clubFilter.trim().toLowerCase();
   const rows = query
@@ -178,14 +181,15 @@ function StandingsTable({
                       >
                         {isClubFollowed(row.team) ? "♥" : "♡"}
                       </button>
-                      <Link
-                        className="standing-team standing-team--link"
-                        to={`/?competition=${table.competition}&team=${encodeURIComponent(row.team.shortName)}`}
-                        title={`View ${row.team.shortName} matches`}
+                      <button
+                        type="button"
+                        className="standing-team standing-team--link standing-team--btn"
+                        title={`View ${row.team.shortName} details`}
+                        onClick={() => onSelectClub(row.team)}
                       >
                         <Crest team={row.team} />
                         <span>{row.team.shortName}</span>
-                      </Link>
+                      </button>
                     </div>
                   </td>
                   <td className="num">{row.played}</td>
@@ -212,13 +216,13 @@ function StandingsTable({
 }
 
 function ScorersTable({
-  competition,
   scorers,
   filter,
+  onSelectClub,
 }: {
-  competition: CompetitionCode;
   scorers: ScorerRow[];
   filter: string;
+  onSelectClub: (team: TeamInfo) => void;
 }) {
   const query = filter.trim().toLowerCase();
   const rows = query
@@ -266,13 +270,14 @@ function ScorersTable({
                   <strong>{row.player}</strong>
                 </td>
                 <td>
-                  <Link
-                    className="standing-team standing-team--link"
-                    to={`/?competition=${competition}&team=${encodeURIComponent(row.team.shortName)}`}
+                  <button
+                    type="button"
+                    className="standing-team standing-team--link standing-team--btn"
+                    onClick={() => onSelectClub(row.team)}
                   >
                     <Crest team={row.team} />
                     <span>{row.team.shortName}</span>
-                  </Link>
+                  </button>
                 </td>
                 <td className="num">{row.playedMatches ?? "—"}</td>
                 <td className="num standing-pts">{row.goals}</td>
@@ -303,6 +308,7 @@ export function TablePage() {
   const [scorersLoading, setScorersLoading] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [clubFilter, setClubFilter] = useState("");
+  const [selectedClub, setSelectedClub] = useState<TeamInfo | null>(null);
   const forceFreshRef = useRef(false);
 
   const { payload: feedPayload } = useFeed();
@@ -500,6 +506,7 @@ export function TablePage() {
               clubFilter={clubFilter}
               isClubFollowed={isClubFollowed}
               onToggleFollowClub={toggleFollowClub}
+              onSelectClub={setSelectedClub}
             />
 
             <div className="table-legend">
@@ -560,12 +567,23 @@ export function TablePage() {
           </div>
 
           <ScorersTable
-            competition={competition}
             scorers={activeScorers}
             filter={clubFilter}
+            onSelectClub={setSelectedClub}
           />
         </>
       ) : null}
+
+      {selectedClub && (
+        <ClubModal
+          team={selectedClub}
+          competition={competition}
+          feedMatches={feedPayload?.matches ?? []}
+          followed={isClubFollowed(selectedClub)}
+          onToggleFollow={toggleFollowClub}
+          onClose={() => setSelectedClub(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
 import { addDaysKey, dateKeyAtOffset } from "../shared/dates";
 import type {
+  HeadToHeadPayload,
+  HeadToHeadSummary,
   MatchBooking,
   MatchDetail,
   MatchDetailPayload,
@@ -68,7 +70,7 @@ interface RawMatch {
   }>;
 }
 
-function normalizeMatch(raw: unknown): MatchItem | null {
+export function normalizeMatch(raw: unknown): MatchItem | null {
   const m = raw as RawMatch;
   const code = m?.competition?.code;
   if (
@@ -185,6 +187,49 @@ interface CachedDetail {
   fetchedAt: number;
 }
 
+interface CachedH2H {
+  h2h: HeadToHeadSummary;
+  fetchedAt: number;
+}
+
+const H2H_CACHE_TTL_MS = 60_000;
+
+interface RawH2HBody {
+  aggregates?: {
+    numberOfMatches?: unknown;
+    totalGoals?: unknown;
+    homeTeam?: { wins?: unknown; draws?: unknown; losses?: unknown };
+  };
+  matches?: unknown;
+}
+
+function normalizeH2H(raw: unknown): HeadToHeadSummary | null {
+  const body = raw as RawH2HBody;
+  if (!body || typeof body !== "object") return null;
+
+  const recentMatches = Array.isArray(body.matches)
+    ? body.matches.map(normalizeMatch).filter((m): m is MatchItem => m !== null).slice(0, 6)
+    : [];
+
+  const agg = body.aggregates;
+  const homeWins = numOrNull(agg?.homeTeam?.wins) ?? 0;
+  const draws = numOrNull(agg?.homeTeam?.draws) ?? 0;
+  const awayWins = numOrNull(agg?.homeTeam?.losses) ?? 0;
+  const numberOfMatches = numOrNull(agg?.numberOfMatches) ?? recentMatches.length;
+  const totalGoals = numOrNull(agg?.totalGoals) ?? 0;
+
+  if (numberOfMatches === 0 && recentMatches.length === 0) return null;
+
+  return {
+    numberOfMatches,
+    totalGoals,
+    homeWins,
+    draws,
+    awayWins,
+    recentMatches,
+  };
+}
+
 export function createFeed(deps: FeedDependencies = {}) {
   const now = deps.now ?? Date.now;
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -196,6 +241,8 @@ export function createFeed(deps: FeedDependencies = {}) {
 
   const detailCache = new Map<number, CachedDetail>();
   const detailInFlight = new Map<number, Promise<CachedDetail>>();
+  const h2hCache = new Map<number, CachedH2H>();
+  const h2hInFlight = new Map<number, Promise<CachedH2H | null>>();
 
   function buildRange(utcMs: number) {
     const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
@@ -398,9 +445,72 @@ export function createFeed(deps: FeedDependencies = {}) {
     }
   }
 
+  async function getMatchHeadToHead(
+    matchId: number,
+  ): Promise<{ payload: HeadToHeadPayload; status: 200; cacheControl: string }> {
+    if (!token) {
+      return {
+        payload: { state: "demo", h2h: null },
+        status: 200,
+        cacheControl: "no-store",
+      };
+    }
+
+    const currentMs = now();
+    const cached = h2hCache.get(matchId);
+    if (cached && currentMs - cached.fetchedAt < H2H_CACHE_TTL_MS) {
+      return {
+        payload: { state: "live", h2h: cached.h2h },
+        status: 200,
+        cacheControl: "no-store",
+      };
+    }
+
+    try {
+      let pending = h2hInFlight.get(matchId);
+      if (!pending) {
+        pending = (async () => {
+          const res = await fetchImpl(`${MATCHES_ENDPOINT}/${matchId}/head2head?limit=6`, {
+            headers: {
+              "X-Auth-Token": token,
+              Accept: "application/json",
+            },
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const parsed = normalizeH2H(await res.json());
+          if (!parsed) return null;
+          const entry: CachedH2H = { h2h: parsed, fetchedAt: now() };
+          h2hCache.set(matchId, entry);
+          return entry;
+        })().finally(() => {
+          h2hInFlight.delete(matchId);
+        });
+        h2hInFlight.set(matchId, pending);
+      }
+
+      const entry = await pending;
+      return {
+        payload: { state: entry ? "live" : "unavailable", h2h: entry?.h2h ?? null },
+        status: 200,
+        cacheControl: "no-store",
+      };
+    } catch {
+      return {
+        payload: {
+          state: cached ? "live" : "unavailable",
+          h2h: cached?.h2h ?? null,
+        },
+        status: 200,
+        cacheControl: "no-store",
+      };
+    }
+  }
+
   return {
     getMatches,
     getMatchDetail,
+    getMatchHeadToHead,
     mode: () => (token ? "live" : "demo") as "live" | "demo",
     stats: () => ({ upstreamCalls, cached: cache !== null }),
   };

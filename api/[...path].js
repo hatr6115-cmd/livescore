@@ -389,6 +389,7 @@ function normalizeTeam(team) {
   const shortName = team?.shortName?.trim() || name;
   const crest = typeof team?.crest === "string" && team.crest.startsWith("https://") ? team.crest : null;
   return {
+    id: numOrNull(team?.id),
     name,
     shortName,
     initials: buildInitials(shortName),
@@ -476,6 +477,27 @@ function normalizeMatchDetail(raw, fallbackId) {
     bookings
   };
 }
+var H2H_CACHE_TTL_MS = 6e4;
+function normalizeH2H(raw) {
+  const body = raw;
+  if (!body || typeof body !== "object") return null;
+  const recentMatches = Array.isArray(body.matches) ? body.matches.map(normalizeMatch).filter((m) => m !== null).slice(0, 6) : [];
+  const agg = body.aggregates;
+  const homeWins = numOrNull(agg?.homeTeam?.wins) ?? 0;
+  const draws = numOrNull(agg?.homeTeam?.draws) ?? 0;
+  const awayWins = numOrNull(agg?.homeTeam?.losses) ?? 0;
+  const numberOfMatches = numOrNull(agg?.numberOfMatches) ?? recentMatches.length;
+  const totalGoals = numOrNull(agg?.totalGoals) ?? 0;
+  if (numberOfMatches === 0 && recentMatches.length === 0) return null;
+  return {
+    numberOfMatches,
+    totalGoals,
+    homeWins,
+    draws,
+    awayWins,
+    recentMatches
+  };
+}
 function createFeed(deps = {}) {
   const now = deps.now ?? Date.now;
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -485,6 +507,8 @@ function createFeed(deps = {}) {
   let upstreamCalls = 0;
   const detailCache = /* @__PURE__ */ new Map();
   const detailInFlight = /* @__PURE__ */ new Map();
+  const h2hCache = /* @__PURE__ */ new Map();
+  const h2hInFlight = /* @__PURE__ */ new Map();
   function buildRange(utcMs) {
     const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
     const dateFrom = addDaysKey(todayUtc, -UPSTREAM_PAST_DAYS);
@@ -662,9 +686,66 @@ function createFeed(deps = {}) {
       };
     }
   }
+  async function getMatchHeadToHead(matchId) {
+    if (!token) {
+      return {
+        payload: { state: "demo", h2h: null },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    const currentMs = now();
+    const cached = h2hCache.get(matchId);
+    if (cached && currentMs - cached.fetchedAt < H2H_CACHE_TTL_MS) {
+      return {
+        payload: { state: "live", h2h: cached.h2h },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    try {
+      let pending = h2hInFlight.get(matchId);
+      if (!pending) {
+        pending = (async () => {
+          const res = await fetchImpl(`${MATCHES_ENDPOINT}/${matchId}/head2head?limit=6`, {
+            headers: {
+              "X-Auth-Token": token,
+              Accept: "application/json"
+            },
+            signal: AbortSignal.timeout(8e3)
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const parsed = normalizeH2H(await res.json());
+          if (!parsed) return null;
+          const entry2 = { h2h: parsed, fetchedAt: now() };
+          h2hCache.set(matchId, entry2);
+          return entry2;
+        })().finally(() => {
+          h2hInFlight.delete(matchId);
+        });
+        h2hInFlight.set(matchId, pending);
+      }
+      const entry = await pending;
+      return {
+        payload: { state: entry ? "live" : "unavailable", h2h: entry?.h2h ?? null },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    } catch {
+      return {
+        payload: {
+          state: cached ? "live" : "unavailable",
+          h2h: cached?.h2h ?? null
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+  }
   return {
     getMatches,
     getMatchDetail,
+    getMatchHeadToHead,
     mode: () => token ? "live" : "demo",
     stats: () => ({ upstreamCalls, cached: cache !== null })
   };
@@ -938,10 +1019,107 @@ function createStandings(deps = {}) {
   };
 }
 
+// src/server/teams.ts
+var TEAMS_ENDPOINT = "https://api.football-data.org/v4/teams";
+var TEAM_CACHE_TTL_MS = 6e4;
+function createTeams(deps = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const token = deps.token?.trim() || void 0;
+  const cache = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
+  async function fetchUpstream(teamId) {
+    const headers = {
+      "X-Auth-Token": token ?? "",
+      Accept: "application/json"
+    };
+    const [teamRes, matchesRes] = await Promise.all([
+      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}`, {
+        headers,
+        signal: AbortSignal.timeout(8e3)
+      }),
+      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}/matches?limit=10`, {
+        headers,
+        signal: AbortSignal.timeout(8e3)
+      }).catch(() => null)
+    ]);
+    if (!teamRes.ok) {
+      throw new Error(`Football-Data.org responded with HTTP ${teamRes.status}`);
+    }
+    const rawTeam = await teamRes.json();
+    let matches = [];
+    if (matchesRes && matchesRes.ok) {
+      const rawMatches = await matchesRes.json();
+      if (Array.isArray(rawMatches?.matches)) {
+        matches = rawMatches.matches.map(normalizeMatch).filter((m) => m !== null);
+      }
+    }
+    const name = rawTeam?.name?.trim() || rawTeam?.shortName?.trim() || "Unknown club";
+    const club = {
+      id: numOrNull(rawTeam?.id) ?? teamId,
+      name,
+      shortName: rawTeam?.shortName?.trim() || name,
+      crest: typeof rawTeam?.crest === "string" && rawTeam.crest.startsWith("https://") ? rawTeam.crest : null,
+      venue: rawTeam?.venue?.trim() || null,
+      founded: numOrNull(rawTeam?.founded),
+      clubColors: rawTeam?.clubColors?.trim() || null,
+      coach: rawTeam?.coach?.name?.trim() || null,
+      matches
+    };
+    const entry = { club, fetchedAt: now() };
+    cache.set(teamId, entry);
+    return entry;
+  }
+  async function getTeamDetail(teamId) {
+    if (!token) {
+      return {
+        payload: { state: "demo", club: null },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    const currentMs = now();
+    const cached = cache.get(teamId);
+    if (cached && currentMs - cached.fetchedAt < TEAM_CACHE_TTL_MS) {
+      return {
+        payload: { state: "live", club: cached.club },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    try {
+      let pending = inFlight.get(teamId);
+      if (!pending) {
+        pending = fetchUpstream(teamId).finally(() => {
+          inFlight.delete(teamId);
+        });
+        inFlight.set(teamId, pending);
+      }
+      const entry = await pending;
+      return {
+        payload: { state: "live", club: entry.club },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    } catch {
+      return {
+        payload: {
+          state: cached ? "live" : "unavailable",
+          club: cached?.club ?? null
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+  }
+  return { getTeamDetail };
+}
+
 // src/server/app.ts
 var feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 var standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 var scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
+var teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
 function parseTzOffset(raw) {
   const num = Number(raw);
   return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
@@ -960,6 +1138,20 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
   }
   const fresh = c.req.query("fresh") === "1";
   const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/matches/:id/head2head", async (c) => {
+  const matchId = Number(c.req.param("id"));
+  if (!Number.isInteger(matchId) || matchId <= 0) {
+    return c.json({ error: "Invalid match id" }, 400);
+  }
+  const { payload, status, cacheControl } = await feed.getMatchHeadToHead(matchId);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/teams/:id", async (c) => {
+  const teamId = Number(c.req.param("id"));
+  if (!Number.isInteger(teamId) || teamId <= 0) {
+    return c.json({ error: "Invalid team id" }, 400);
+  }
+  const { payload, status, cacheControl } = await teams.getTeamDetail(teamId);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 }).get("/standings", async (c) => {
   const rawComp = c.req.query("competition");
