@@ -121,12 +121,14 @@ export function MatchRow({
   pinned = false,
   onTogglePin,
   goalFlash = false,
+  onWatchStream,
 }: {
   match: MatchItem;
   onOpen: (match: MatchItem) => void;
   pinned?: boolean;
   onTogglePin?: (matchId: number) => void;
   goalFlash?: boolean;
+  onWatchStream?: (match: MatchItem) => void;
 }) {
   const live = isLive(match.status);
   const scored = hasScore(match);
@@ -156,6 +158,17 @@ export function MatchRow({
           <span className="team__name">{match.away.shortName}</span>
         </span>
       </button>
+      {onWatchStream && (
+        <button
+          type="button"
+          className="watch-row-btn"
+          aria-label={`Watch ${match.home.shortName} vs ${match.away.shortName} stream`}
+          title="Watch stream"
+          onClick={() => onWatchStream(match)}
+        >
+          ▶
+        </button>
+      )}
       {onTogglePin && (
         <button
           type="button"

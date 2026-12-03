@@ -16,9 +16,10 @@ import {
   type MatchesPayload,
   type MatchItem,
   type StatusFilter,
+  type StreamMatch,
   type TeamInfo,
 } from "../../shared/types";
-import { fetchMatchDetail, fetchMatchHeadToHead } from "../api";
+import { fetchMatchDetail, fetchMatchHeadToHead, fetchStreams } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { ClubModal } from "../ClubModal";
@@ -28,6 +29,8 @@ import {
   useFollowedClubs,
   usePinnedMatches,
 } from "../favorites";
+import { findMatchingStream, mergeWithLiveFeed } from "../streamMatch";
+import { StreamPlayerModal } from "../StreamPlayer";
 import {
   dayParts,
   formatDateTime,
@@ -234,6 +237,8 @@ function MatchDetailModal({
   isClubFollowed,
   onToggleFollowClub,
   onSelectClub,
+  matchingStream,
+  onWatchStream,
   onClose,
 }: {
   match: MatchItem;
@@ -243,6 +248,8 @@ function MatchDetailModal({
   isClubFollowed: (team: TeamInfo) => boolean;
   onToggleFollowClub: (team: TeamInfo) => void;
   onSelectClub: (team: TeamInfo) => void;
+  matchingStream: StreamMatch | null;
+  onWatchStream: (stream: StreamMatch) => void;
   onClose: () => void;
 }) {
   const comp = COMPETITION_BY_CODE[match.competition];
@@ -470,7 +477,16 @@ function MatchDetailModal({
         </dl>
 
         <div className="detail__actions">
-          <Link className="btn btn--ghost" to={`/table?competition=${match.competition}`} onClick={onClose}>
+          {matchingStream && (
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => onWatchStream(matchingStream)}
+            >
+              ▶ Watch stream ({matchingStream.servers.length} servers)
+            </button>
+          )}
+          <Link className="btn btn--ghost btn--sm" to={`/table?competition=${match.competition}`} onClick={onClose}>
             View {comp?.shortName ?? match.competition} table
           </Link>
         </div>
@@ -506,6 +522,40 @@ export function ScoresPage() {
     team: TeamInfo;
     competition: CompetitionCode;
   } | null>(null);
+  const [streams, setStreams] = useState<StreamMatch[]>([]);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadStreams = () => {
+      fetchStreams(controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && res.matches.length > 0) {
+            setStreams(res.matches);
+          }
+        })
+        .catch(() => {});
+    };
+    loadStreams();
+    const timer = setInterval(loadStreams, 20_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, []);
+
+  const mergedStreams = useMemo(
+    () => streams.map((s) => mergeWithLiveFeed(s, payload?.matches ?? [])),
+    [streams, payload],
+  );
+
+  const activeStream = useMemo(
+    () => (activeStreamId ? mergedStreams.find((s) => s.id === activeStreamId) ?? null : null),
+    [mergedStreams, activeStreamId],
+  );
+
+  const streamForMatch = (m: MatchItem): StreamMatch | null =>
+    findMatchingStream(m, mergedStreams);
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
   const { followedClubs, isClubFollowed, toggleFollowClub } = useFollowedClubs();
@@ -828,16 +878,20 @@ export function ScoresPage() {
                         <span className="muted">In play</span>
                         <span className="tag tag--live">{liveNowMatches.length}</span>
                       </header>
-                      {liveNowMatches.map((match) => (
-                        <MatchRow
-                          key={match.id}
-                          match={match}
-                          onOpen={setActiveMatch}
-                          pinned={isPinned(match.id)}
-                          onTogglePin={togglePin}
-                          goalFlash={isGoalFlash(match.id)}
-                        />
-                      ))}
+                      {liveNowMatches.map((match) => {
+                        const s = streamForMatch(match);
+                        return (
+                          <MatchRow
+                            key={match.id}
+                            match={match}
+                            onOpen={setActiveMatch}
+                            pinned={isPinned(match.id)}
+                            onTogglePin={togglePin}
+                            goalFlash={isGoalFlash(match.id)}
+                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                          />
+                        );
+                      })}
                     </section>
                   )}
                   {myTeamsMatches.length > 0 && (
@@ -847,16 +901,20 @@ export function ScoresPage() {
                         <span className="muted">Followed clubs</span>
                         <span className="tag tag--amber">{myTeamsMatches.length}</span>
                       </header>
-                      {myTeamsMatches.map((match) => (
-                        <MatchRow
-                          key={match.id}
-                          match={match}
-                          onOpen={setActiveMatch}
-                          pinned={isPinned(match.id)}
-                          onTogglePin={togglePin}
-                          goalFlash={isGoalFlash(match.id)}
-                        />
-                      ))}
+                      {myTeamsMatches.map((match) => {
+                        const s = streamForMatch(match);
+                        return (
+                          <MatchRow
+                            key={match.id}
+                            match={match}
+                            onOpen={setActiveMatch}
+                            pinned={isPinned(match.id)}
+                            onTogglePin={togglePin}
+                            goalFlash={isGoalFlash(match.id)}
+                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                          />
+                        );
+                      })}
                     </section>
                   )}
                   {grouped.map(({ comp, matches }) => (
@@ -866,16 +924,20 @@ export function ScoresPage() {
                         <span className="muted">{comp.area}</span>
                         <span className="tag">{comp.code}</span>
                       </header>
-                      {matches.map((match) => (
-                        <MatchRow
-                          key={match.id}
-                          match={match}
-                          onOpen={setActiveMatch}
-                          pinned={isPinned(match.id)}
-                          onTogglePin={togglePin}
-                          goalFlash={isGoalFlash(match.id)}
-                        />
-                      ))}
+                      {matches.map((match) => {
+                        const s = streamForMatch(match);
+                        return (
+                          <MatchRow
+                            key={match.id}
+                            match={match}
+                            onOpen={setActiveMatch}
+                            pinned={isPinned(match.id)}
+                            onTogglePin={togglePin}
+                            goalFlash={isGoalFlash(match.id)}
+                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                          />
+                        );
+                      })}
                     </section>
                   ))}
                 </>
@@ -914,12 +976,24 @@ export function ScoresPage() {
           onTogglePin={togglePin}
           isClubFollowed={isClubFollowed}
           onToggleFollowClub={toggleFollowClub}
+          matchingStream={streamForMatch(activeMatch)}
+          onWatchStream={(s) => {
+            setActiveMatch(null);
+            setActiveStreamId(s.id);
+          }}
           onSelectClub={(team) => {
             const comp = activeMatch.competition;
             setActiveMatch(null);
             setActiveClub({ team, competition: comp });
           }}
           onClose={() => setActiveMatch(null)}
+        />
+      )}
+
+      {activeStream && (
+        <StreamPlayerModal
+          match={activeStream}
+          onClose={() => setActiveStreamId(null)}
         />
       )}
 

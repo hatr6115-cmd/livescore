@@ -830,17 +830,27 @@ code {
   cursor: pointer;
 }
 
-.pin-btn {
+.pin-btn,
+.watch-row-btn {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 40px;
+  width: 38px;
   border: 0;
   border-left: 1px solid var(--line);
   background: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   cursor: pointer;
+}
+
+.watch-row-btn {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.watch-row-btn:hover {
+  background: var(--accent-soft);
 }
 
 .pin-btn:hover,
