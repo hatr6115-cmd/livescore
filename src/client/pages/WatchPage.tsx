@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   embedUrl,
   LIVE_STREAMS_URL,
@@ -7,7 +7,8 @@ import {
   VIDEOS,
   watchUrl,
 } from "../../shared/videos";
-import { Modal, useDocumentTitle } from "../components";
+import { fetchVideos } from "../api";
+import { Modal, SkeletonList, useDocumentTitle } from "../components";
 import { formatPublished } from "../format";
 
 type VideoFilter = "all" | "highlights" | "live";
@@ -46,7 +47,7 @@ function VideoCard({
           />
         )}
         <span className="video-card__play" aria-hidden="true" />
-        <span className="video-card__duration">{video.duration}</span>
+        {video.duration && <span className="video-card__duration">{video.duration}</span>}
       </span>
       <span className="video-card__body">
         <span className="video-card__title">{video.title}</span>
@@ -62,40 +63,107 @@ function VideoCard({
 export function WatchPage() {
   useDocumentTitle("Eddysports — Watch");
   const [filter, setFilter] = useState<VideoFilter>("all");
+  const [compFilter, setCompFilter] = useState<string>("ALL");
+  const [videos, setVideos] = useState<VideoItem[]>(VIDEOS);
+  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
+
+  const reload = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    fetchVideos(controller.signal, refreshTick > 0)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setVideos(res.videos);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [refreshTick]);
+
+  const competitions = useMemo(
+    () => Array.from(new Set(videos.map((v) => v.competition))),
+    [videos],
+  );
 
   const visibleVideos = useMemo(
     () =>
       filter === "live"
         ? []
-        : VIDEOS.filter((video) => filter === "all" || video.category === filter),
-    [filter],
+        : videos.filter(
+            (video) =>
+              (filter === "all" || video.category === filter) &&
+              (compFilter === "ALL" || video.competition === compFilter),
+          ),
+    [videos, filter, compFilter],
   );
 
   return (
     <div className="container page">
       <header className="page-hero">
-        <p className="eyebrow">Official uploads only</p>
+        <p className="eyebrow">Official uploads</p>
         <h1>Watch</h1>
         <p className="lede">
-          Highlights and clips from the official league and club channels, embedded with
-          YouTube’s privacy-enhanced player.
+          Latest highlights and clips from official league and club channels.
         </p>
       </header>
 
-      <div className="chips" role="group" aria-label="Filter videos">
-        {VIDEO_FILTERS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`chip${filter === item.id ? " is-active" : ""}`}
-            aria-pressed={filter === item.id}
-            onClick={() => setFilter(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="toolbar">
+        <div className="chips" role="group" aria-label="Filter videos">
+          {VIDEO_FILTERS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`chip${filter === item.id ? " is-active" : ""}`}
+              aria-pressed={filter === item.id}
+              onClick={() => setFilter(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={reload}
+          disabled={loading}
+        >
+          {loading ? "Syncing…" : "Refresh"}
+        </button>
       </div>
+
+      {filter !== "live" && competitions.length > 1 && (
+        <div className="chips watch-comps" role="group" aria-label="Filter by competition">
+          <button
+            type="button"
+            className={`chip${compFilter === "ALL" ? " is-active" : ""}`}
+            aria-pressed={compFilter === "ALL"}
+            onClick={() => setCompFilter("ALL")}
+          >
+            All channels
+          </button>
+          {competitions.map((comp) => (
+            <button
+              key={comp}
+              type="button"
+              className={`chip${compFilter === comp ? " is-active" : ""}`}
+              aria-pressed={compFilter === comp}
+              onClick={() => setCompFilter(comp)}
+            >
+              {comp}
+            </button>
+          ))}
+        </div>
+      )}
 
       {filter === "live" ? (
         <div className="empty">
@@ -113,6 +181,8 @@ export function WatchPage() {
             Browse FIFA+ live streams
           </a>
         </div>
+      ) : loading && videos.length === 0 ? (
+        <SkeletonList rows={4} />
       ) : (
         <ul className="video-grid">
           {visibleVideos.map((video) => (
@@ -140,7 +210,7 @@ export function WatchPage() {
               {formatPublished(activeVideo.published)}
             </p>
             <a
-              className="btn btn--ghost"
+              className="btn btn--ghost btn--sm"
               href={watchUrl(activeVideo.id)}
               target="_blank"
               rel="noopener noreferrer"

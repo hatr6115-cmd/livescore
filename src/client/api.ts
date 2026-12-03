@@ -8,6 +8,7 @@ import type {
   ScorersPayload,
   StandingsPayload,
 } from "../shared/types";
+import { VIDEOS, type VideosPayload } from "../shared/videos";
 
 export function unavailablePayload(error: string): MatchesPayload {
   const today = dateKeyAtOffset(Date.now(), localOffsetMinutes());
@@ -202,5 +203,27 @@ export async function fetchClubDetail(
   } catch (err) {
     if (signal?.aborted) throw err;
     return { state: "unavailable", club: null };
+  }
+}
+
+export async function fetchVideos(
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<VideosPayload> {
+  const suffix = fresh ? `?fresh=1&_=${Date.now()}` : "";
+  try {
+    const res = await fetch(`/api/videos${suffix}`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const body = (await res.json()) as VideosPayload;
+    if (!body || !Array.isArray(body.videos) || body.videos.length === 0) {
+      return { state: "fallback", videos: VIDEOS, fetchedAt: null };
+    }
+    return body;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "fallback", videos: VIDEOS, fetchedAt: null };
   }
 }

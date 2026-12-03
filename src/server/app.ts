@@ -5,11 +5,13 @@ import { createFeed } from "./feed";
 import { createScorers } from "./scorers";
 import { createStandings } from "./standings";
 import { createTeams } from "./teams";
+import { createVideosFeed } from "./videos";
 
 const feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 const standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 const scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 const teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
+const videos = createVideosFeed();
 
 function parseTzOffset(raw: string | undefined): number {
   const num = Number(raw);
@@ -70,6 +72,11 @@ const api = new Hono()
     }
     const fresh = c.req.query("fresh") === "1";
     const { payload, status, cacheControl } = await scorers.getScorers(code, fresh);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/videos", async (c) => {
+    const fresh = c.req.query("fresh") === "1";
+    const { payload, status, cacheControl } = await videos.getVideos(fresh);
     return c.json(payload, status, { "Cache-Control": cacheControl });
   });
 

@@ -1290,6 +1290,10 @@ code {
   font-size: clamp(26px, 3.4vw, 36px);
 }
 
+.watch-comps {
+  margin-top: 10px;
+}
+
 .video-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));

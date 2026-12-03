@@ -3,9 +3,15 @@ export interface VideoItem {
   title: string;
   channel: string;
   competition: string;
-  duration: string;
+  duration?: string;
   published: string;
   category: "highlights";
+}
+
+export interface VideosPayload {
+  state: "live" | "fallback";
+  videos: VideoItem[];
+  fetchedAt: string | null;
 }
 
 export const VIDEOS: VideoItem[] = [

@@ -1115,11 +1115,203 @@ function createTeams(deps = {}) {
   return { getTeamDetail };
 }
 
+// src/shared/videos.ts
+var VIDEOS = [
+  {
+    id: "lhQX4Eupap8",
+    title: "EXTENDED HIGHLIGHTS | Champions earn valuable point | Arsenal vs Manchester City (2-2) l PL",
+    channel: "Arsenal",
+    competition: "Premier League",
+    duration: "10:00",
+    published: "2026-11-30",
+    category: "highlights"
+  },
+  {
+    id: "6ZMH7vx8u4A",
+    title: "Champions League Priceless Moments From Matchday 5",
+    channel: "UEFA",
+    competition: "Champions League",
+    duration: "7:41",
+    published: "2026-11-29",
+    category: "highlights"
+  },
+  {
+    id: "OcbtTtASE74",
+    title: "EVERY Neymar Champions League Goal \u{1F1E7}\u{1F1F7}",
+    channel: "UEFA",
+    competition: "Champions League",
+    duration: "12:57",
+    published: "2026-11-30",
+    category: "highlights"
+  },
+  {
+    id: "AEYXlIDVyRw",
+    title: "TODOS LOS GOLES de la JORNADA 14 | LALIGA EA SPORTS 2026/27",
+    channel: "LALIGA EA SPORTS",
+    competition: "LaLiga",
+    duration: "12:22",
+    published: "2026-12-01",
+    category: "highlights"
+  },
+  {
+    id: "LX_HpCpca-8",
+    title: "COMO-JUVENTUS 3-0 | EXTENDED HIGHLIGHTS | SERIE A 2026/27",
+    channel: "Serie A",
+    competition: "Serie A",
+    duration: "20:03",
+    published: "2026-12-01",
+    category: "highlights"
+  }
+];
+
+// src/server/videos.ts
+var OFFICIAL_CHANNELS = [
+  {
+    channelId: "UCpryVRk_VDudG8SHXgWcG0w",
+    channel: "Arsenal",
+    competition: "Premier League"
+  },
+  {
+    channelId: "UCyGa1YEx9ST66rYrJTGIKOw",
+    channel: "UEFA",
+    competition: "Champions League"
+  },
+  {
+    channelId: "UCTv-XvfzLX3i4IGWAm4sbmA",
+    channel: "LALIGA EA SPORTS",
+    competition: "LaLiga"
+  },
+  {
+    channelId: "UCBJeMCIeLQos7wacox4hmLQ",
+    channel: "Serie A",
+    competition: "Serie A"
+  }
+];
+var VIDEOS_CACHE_TTL_MS = 10 * 6e4;
+function decodeXmlEntities(text) {
+  return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'");
+}
+function extractTag(block, tag) {
+  const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+  return match ? decodeXmlEntities(match[1].trim()) : null;
+}
+function parseYoutubeRss(xml, channel, competition, limit = 6) {
+  const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
+  const videos2 = [];
+  for (const entry of entries) {
+    const id = extractTag(entry, "yt:videoId");
+    const title = extractTag(entry, "title");
+    const publishedRaw = extractTag(entry, "published");
+    if (!id || !title || !publishedRaw) continue;
+    if (entry.includes("/shorts/")) continue;
+    const published = publishedRaw.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(published)) continue;
+    videos2.push({
+      id,
+      title,
+      channel,
+      competition,
+      published,
+      category: "highlights"
+    });
+    if (videos2.length >= limit) break;
+  }
+  return videos2;
+}
+function createVideosFeed(deps = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const channels = deps.channels ?? OFFICIAL_CHANNELS;
+  let cache = null;
+  let inFlight = null;
+  async function fetchAll() {
+    const results = await Promise.allSettled(
+      channels.map(async (ch) => {
+        const res = await fetchImpl(
+          `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(ch.channelId)}`,
+          {
+            headers: { Accept: "application/atom+xml, application/xml, text/xml" },
+            signal: AbortSignal.timeout(8e3)
+          }
+        );
+        if (!res.ok) throw new Error(`YouTube RSS HTTP ${res.status}`);
+        return parseYoutubeRss(await res.text(), ch.channel, ch.competition);
+      })
+    );
+    const collected = [];
+    for (const r of results) {
+      if (r.status === "fulfilled") {
+        collected.push(...r.value);
+      }
+    }
+    if (collected.length === 0) {
+      throw new Error("No official YouTube RSS items returned");
+    }
+    const deduped = Array.from(new Map(collected.map((v) => [v.id, v])).values());
+    deduped.sort((a, b) => b.published.localeCompare(a.published));
+    const entry = { videos: deduped.slice(0, 24), fetchedAt: now() };
+    cache = entry;
+    return entry;
+  }
+  async function getVideos(forceFresh = false) {
+    const currentMs = now();
+    const maxAge = forceFresh ? 1e4 : VIDEOS_CACHE_TTL_MS;
+    if (cache && currentMs - cache.fetchedAt < maxAge) {
+      return {
+        payload: {
+          state: "live",
+          videos: cache.videos,
+          fetchedAt: new Date(cache.fetchedAt).toISOString()
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    try {
+      const entry = await (inFlight ??= fetchAll().finally(() => {
+        inFlight = null;
+      }));
+      return {
+        payload: {
+          state: "live",
+          videos: entry.videos,
+          fetchedAt: new Date(entry.fetchedAt).toISOString()
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    } catch {
+      if (cache) {
+        return {
+          payload: {
+            state: "live",
+            videos: cache.videos,
+            fetchedAt: new Date(cache.fetchedAt).toISOString()
+          },
+          status: 200,
+          cacheControl: "no-store"
+        };
+      }
+      return {
+        payload: {
+          state: "fallback",
+          videos: VIDEOS,
+          fetchedAt: null
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+  }
+  return { getVideos };
+}
+
 // src/server/app.ts
 var feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 var standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 var scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 var teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
+var videos = createVideosFeed();
 function parseTzOffset(raw) {
   const num = Number(raw);
   return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
@@ -1169,6 +1361,10 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
   }
   const fresh = c.req.query("fresh") === "1";
   const { payload, status, cacheControl } = await scorers.getScorers(code, fresh);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/videos", async (c) => {
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await videos.getVideos(fresh);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 });
 var app = new Hono();
