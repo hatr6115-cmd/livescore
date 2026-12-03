@@ -11,7 +11,7 @@ import {
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { isLive, type MatchesPayload } from "../shared/types";
 import { fetchMatches } from "./api";
-import { Footer, Header } from "./components";
+import { Footer, Header, LiveTicker } from "./components";
 import { LeaguesPage } from "./pages/LeaguesPage";
 import { ScoresPage } from "./pages/ScoresPage";
 import { TablePage } from "./pages/TablePage";
@@ -117,9 +117,11 @@ function NotFoundPage() {
 }
 
 function Shell() {
+  const { payload } = useFeed();
   return (
     <>
       <Header />
+      <LiveTicker matches={payload?.matches ?? []} />
       <main id="main">
         <Routes>
           <Route path="/" element={<ScoresPage />} />

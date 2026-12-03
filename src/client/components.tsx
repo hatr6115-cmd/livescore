@@ -279,6 +279,47 @@ export function Modal({
   );
 }
 
+export function LiveTicker({ matches }: { matches: MatchItem[] }) {
+  const [dismissed, setDismissed] = useState(false);
+  const liveMatches = matches.filter((m) => isLive(m.status));
+
+  if (dismissed || liveMatches.length === 0) return null;
+
+  return (
+    <div className="live-ticker" role="region" aria-label="Live scores ticker">
+      <div className="live-ticker__inner">
+        <span className="live-ticker__label">
+          <span className="live-ticker__dot" aria-hidden="true" />
+          Live
+        </span>
+        <div className="live-ticker__items">
+          {liveMatches.map((m) => (
+            <Link key={m.id} className="live-ticker__pill" to={`/?match=${m.id}`}>
+              <span className="live-ticker__comp">{m.competition}</span>
+              <span>
+                {m.home.shortName}{" "}
+                <strong>
+                  {m.score.fullTime.home ?? 0}–{m.score.fullTime.away ?? 0}
+                </strong>{" "}
+                {m.away.shortName}
+              </span>
+              <span className="live-ticker__min">{statusLabel(m)}</span>
+            </Link>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="live-ticker__close"
+          aria-label="Hide live ticker"
+          onClick={() => setDismissed(true)}
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function SkeletonList({ rows = 6 }: { rows?: number }) {
   return (
     <div aria-hidden="true">
