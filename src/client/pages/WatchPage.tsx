@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { StreamMatch, StreamsPayload } from "../../shared/types";
 import {
   embedUrl,
@@ -182,7 +183,10 @@ function VideoCard({
 
 export function WatchPage() {
   useDocumentTitle("Eddysports — Watch");
-  const [tab, setTab] = useState<WatchTab>("streams");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState<WatchTab>(() =>
+    searchParams.get("tab") === "highlights" ? "highlights" : "streams",
+  );
 
   const { payload: feedPayload, reload: reloadFeed } = useFeed();
 
@@ -193,8 +197,26 @@ export function WatchPage() {
   const [streamQuery, setStreamQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [streamsTick, setStreamsTick] = useState(0);
-  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
+    searchParams.get("stream"),
+  );
   const forceStreamsRef = useRef(false);
+
+  const openStream = useCallback(
+    (streamId: string | null) => {
+      setActiveStreamId(streamId);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (streamId) next.set("stream", streamId);
+          else next.delete("stream");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   // Highlights state
   const [compFilter, setCompFilter] = useState("ALL");
@@ -463,7 +485,7 @@ export function WatchPage() {
                 <StreamCard
                   key={match.id}
                   match={match}
-                  onWatch={(m) => setActiveStreamId(m.id)}
+                  onWatch={(m) => openStream(m.id)}
                 />
               ))}
             </div>
@@ -522,7 +544,7 @@ export function WatchPage() {
       {activeStream && (
         <StreamPlayerModal
           match={activeStream}
-          onClose={() => setActiveStreamId(null)}
+          onClose={() => openStream(null)}
         />
       )}
 

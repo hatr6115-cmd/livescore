@@ -260,6 +260,17 @@ function MatchDetailModal({
   const [extra, setExtra] = useState<MatchDetailPayload | null>(null);
   const [h2hPayload, setH2hPayload] = useState<HeadToHeadPayload | null>(null);
   const [loadingExtra, setLoadingExtra] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyMatchLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2_000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   useEffect(() => {
     if (payload.state === "demo") {
@@ -486,6 +497,13 @@ function MatchDetailModal({
               ▶ Watch stream ({matchingStream.servers.length} servers)
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={handleCopyMatchLink}
+          >
+            {copiedLink ? "✓ Link copied" : "Share link"}
+          </button>
           <Link className="btn btn--ghost btn--sm" to={`/table?competition=${match.competition}`} onClick={onClose}>
             View {comp?.shortName ?? match.competition} table
           </Link>
@@ -517,13 +535,50 @@ export function ScoresPage() {
   const [query, setQuery] = useState(initialTeam);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [myTeamsOnly, setMyTeamsOnly] = useState(false);
-  const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
+  const [activeMatchId, setActiveMatchId] = useState<number | null>(() => {
+    const raw = Number(searchParams.get("match"));
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
   const [activeClub, setActiveClub] = useState<{
     team: TeamInfo;
     competition: CompetitionCode;
   } | null>(null);
   const [streams, setStreams] = useState<StreamMatch[]>([]);
-  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
+    searchParams.get("stream"),
+  );
+
+  const openMatch = (match: MatchItem | null) => {
+    const id = match?.id ?? null;
+    setActiveMatchId(id);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (id) next.set("match", String(id));
+        else next.delete("match");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const openStream = (streamId: string | null) => {
+    setActiveStreamId(streamId);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (streamId) next.set("stream", streamId);
+        else next.delete("stream");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const activeMatch = useMemo(
+    () => (activeMatchId ? (payload?.matches ?? []).find((m) => m.id === activeMatchId) ?? null : null),
+    [activeMatchId, payload],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -735,7 +790,7 @@ export function ScoresPage() {
             <FeaturedMatch
               match={featured}
               demo={payload?.state === "demo"}
-              onOpen={setActiveMatch}
+              onOpen={openMatch}
             />
           )}
         </div>
@@ -884,11 +939,11 @@ export function ScoresPage() {
                           <MatchRow
                             key={match.id}
                             match={match}
-                            onOpen={setActiveMatch}
+                            onOpen={openMatch}
                             pinned={isPinned(match.id)}
                             onTogglePin={togglePin}
                             goalFlash={isGoalFlash(match.id)}
-                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                            onWatchStream={s ? () => openStream(s.id) : undefined}
                           />
                         );
                       })}
@@ -907,11 +962,11 @@ export function ScoresPage() {
                           <MatchRow
                             key={match.id}
                             match={match}
-                            onOpen={setActiveMatch}
+                            onOpen={openMatch}
                             pinned={isPinned(match.id)}
                             onTogglePin={togglePin}
                             goalFlash={isGoalFlash(match.id)}
-                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                            onWatchStream={s ? () => openStream(s.id) : undefined}
                           />
                         );
                       })}
@@ -930,11 +985,11 @@ export function ScoresPage() {
                           <MatchRow
                             key={match.id}
                             match={match}
-                            onOpen={setActiveMatch}
+                            onOpen={openMatch}
                             pinned={isPinned(match.id)}
                             onTogglePin={togglePin}
                             goalFlash={isGoalFlash(match.id)}
-                            onWatchStream={s ? () => setActiveStreamId(s.id) : undefined}
+                            onWatchStream={s ? () => openStream(s.id) : undefined}
                           />
                         );
                       })}
@@ -978,22 +1033,22 @@ export function ScoresPage() {
           onToggleFollowClub={toggleFollowClub}
           matchingStream={streamForMatch(activeMatch)}
           onWatchStream={(s) => {
-            setActiveMatch(null);
-            setActiveStreamId(s.id);
+            openMatch(null);
+            openStream(s.id);
           }}
           onSelectClub={(team) => {
             const comp = activeMatch.competition;
-            setActiveMatch(null);
+            openMatch(null);
             setActiveClub({ team, competition: comp });
           }}
-          onClose={() => setActiveMatch(null)}
+          onClose={() => openMatch(null)}
         />
       )}
 
       {activeStream && (
         <StreamPlayerModal
           match={activeStream}
-          onClose={() => setActiveStreamId(null)}
+          onClose={() => openStream(null)}
         />
       )}
 

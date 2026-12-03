@@ -44,6 +44,7 @@ export function StreamPlayerModal({
   const [buffering, setBuffering] = useState(false);
   const [mutedNotice, setMutedNotice] = useState(false);
   const [pipActive, setPipActive] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [serverHealth, setServerHealth] = useState<Record<number, "ok" | "down">>({});
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -310,6 +311,16 @@ export function StreamPlayerModal({
     }
   };
 
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2_000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
   const scoreLine =
     match.status !== "upcoming" && match.home.score !== null && match.away.score !== null
       ? `${match.home.score} – ${match.away.score}`
@@ -409,6 +420,13 @@ export function StreamPlayerModal({
               <div className="server-bar__top">
                 <span className="muted server-bar__label">Servers</span>
                 <div className="server-bar__actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={handleCopyLink}
+                  >
+                    {copiedLink ? "✓ Link copied" : "Share link"}
+                  </button>
                   {pipSupported && (
                     <button
                       type="button"
