@@ -43,6 +43,7 @@ export function StreamPlayerModal({
   const [probing, setProbing] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [mutedNotice, setMutedNotice] = useState(false);
+  const [pipActive, setPipActive] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [serverHealth, setServerHealth] = useState<Record<number, "ok" | "down">>({});
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -51,6 +52,62 @@ export function StreamPlayerModal({
   serversRef.current = servers;
   const serverHealthRef = useRef(serverHealth);
   serverHealthRef.current = serverHealth;
+
+  const pipSupported =
+    typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
+
+  // Keep mobile screens awake while watching a live stream
+  useEffect(() => {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+    };
+    if (!nav.wakeLock) return;
+
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let released = false;
+
+    const acquire = async () => {
+      try {
+        const lock = await nav.wakeLock!.request("screen");
+        if (released) {
+          lock.release().catch(() => {});
+        } else {
+          sentinel = lock;
+        }
+      } catch {
+        // Ignore unsupported or low-power restrictions
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && !released) {
+        acquire();
+      }
+    };
+
+    acquire();
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      released = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      sentinel?.release().catch(() => {});
+    };
+  }, []);
+
+  // Track Picture-in-Picture state changes
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onEnter = () => setPipActive(true);
+    const onLeave = () => setPipActive(false);
+    video.addEventListener("enterpictureinpicture", onEnter);
+    video.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", onEnter);
+      video.removeEventListener("leavepictureinpicture", onLeave);
+    };
+  }, []);
 
   const activeServer: StreamServer | null = useMemo(
     () => servers[serverIdx] ?? null,
@@ -239,6 +296,20 @@ export function StreamPlayerModal({
     setMutedNotice(false);
   };
 
+  const handleTogglePip = async () => {
+    const video = videoRef.current;
+    if (!video || !pipSupported) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await video.requestPictureInPicture();
+      }
+    } catch {
+      // Ignore PiP rejection if video metadata is not ready yet
+    }
+  };
+
   const scoreLine =
     match.status !== "upcoming" && match.home.score !== null && match.away.score !== null
       ? `${match.home.score} – ${match.away.score}`
@@ -337,18 +408,30 @@ export function StreamPlayerModal({
             <div className="server-bar">
               <div className="server-bar__top">
                 <span className="muted server-bar__label">Servers</span>
-                {nextCandidate >= 0 && (
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    onClick={() => {
-                      setPlayerError(null);
-                      setServerIdx(nextCandidate);
-                    }}
-                  >
-                    Next working server ({servers[nextCandidate].name})
-                  </button>
-                )}
+                <div className="server-bar__actions">
+                  {pipSupported && (
+                    <button
+                      type="button"
+                      className={`btn btn--ghost btn--sm${pipActive ? " is-active-outline" : ""}`}
+                      onClick={handleTogglePip}
+                      disabled={probing || Boolean(playerError)}
+                    >
+                      {pipActive ? "Exit PiP" : "Picture-in-Picture"}
+                    </button>
+                  )}
+                  {nextCandidate >= 0 && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        setPlayerError(null);
+                        setServerIdx(nextCandidate);
+                      }}
+                    >
+                      Next working server ({servers[nextCandidate].name})
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="server-list" role="group" aria-label="Choose stream server">
                 {servers.map((srv, idx) => {
