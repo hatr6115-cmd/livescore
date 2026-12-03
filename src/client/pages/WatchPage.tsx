@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isFinished, isLive, type MatchItem, type StreamMatch, type StreamsPayload } from "../../shared/types";
+import type { StreamMatch, StreamsPayload } from "../../shared/types";
 import {
   embedUrl,
   thumbnailUrl,
@@ -11,64 +11,33 @@ import { fetchStreams, fetchVideos } from "../api";
 import { useFeed } from "../App";
 import { Modal, SkeletonList, useDocumentTitle } from "../components";
 import { formatDateTime, formatPublished } from "../format";
+import { mergeWithLiveFeed } from "../streamMatch";
 import { StreamPlayerModal } from "../StreamPlayer";
 
 type WatchTab = "streams" | "highlights";
 
 const STREAMS_POLL_MS = 10_000;
 
-function normalizeClubTokens(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/\b(fc|cf|sc|ac|as|sv|vfl|vfb|rb|1\.|afc|united|city)\b/g, " ")
-    .replace(/[^\p{L}\p{N} ]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+function LeagueLogo({ src }: { src: string | null }) {
+  const [failed, setFailed] = useState(false);
 
-function sameClub(streamName: string, feedTeam: { name: string; shortName: string }): boolean {
-  const s = streamName.toLowerCase().trim();
-  const n = feedTeam.name.toLowerCase().trim();
-  const sn = feedTeam.shortName.toLowerCase().trim();
-  if (s === n || s === sn || s.includes(sn) || sn.includes(s)) return true;
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
-  const st = normalizeClubTokens(streamName);
-  const nt = normalizeClubTokens(feedTeam.name);
-  const snt = normalizeClubTokens(feedTeam.shortName);
-  return (st.length >= 3 && (st === nt || st === snt || nt.includes(st) || st.includes(snt)));
-}
+  if (!src || failed) return null;
 
-function mergeWithLiveFeed(stream: StreamMatch, feedMatches: MatchItem[]): StreamMatch {
-  const match = feedMatches.find(
-    (fm) =>
-      (sameClub(stream.home.name, fm.home) && sameClub(stream.away.name, fm.away)) ||
-      (sameClub(stream.home.name, fm.away) && sameClub(stream.away.name, fm.home)),
+  return (
+    <img
+      className="stream-card__league-logo"
+      src={src}
+      alt=""
+      width={16}
+      height={16}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
   );
-  if (!match) return stream;
-
-  const swapped = sameClub(stream.home.name, match.away);
-  const homeScore = swapped ? match.score.fullTime.away : match.score.fullTime.home;
-  const awayScore = swapped ? match.score.fullTime.home : match.score.fullTime.away;
-
-  const status: StreamMatch["status"] = isLive(match.status)
-    ? "live"
-    : isFinished(match.status)
-      ? "finished"
-      : stream.status;
-
-  return {
-    ...stream,
-    status,
-    liveMinute: isLive(match.status) ? match.minute : null,
-    home: {
-      ...stream.home,
-      score: homeScore !== null ? String(homeScore) : stream.home.score,
-    },
-    away: {
-      ...stream.away,
-      score: awayScore !== null ? String(awayScore) : stream.away.score,
-    },
-  };
 }
 
 function TeamBadge({ name, logo }: { name: string; logo: string | null }) {
@@ -126,15 +95,7 @@ function StreamCard({
     >
       <div className="stream-card__head">
         <span className="stream-card__league">
-          {match.leagueLogo && (
-            <img
-              className="stream-card__league-logo"
-              src={match.leagueLogo}
-              alt=""
-              width={16}
-              height={16}
-            />
-          )}
+          <LeagueLogo src={match.leagueLogo} />
           <span>{match.leagueName}</span>
         </span>
         {live ? (

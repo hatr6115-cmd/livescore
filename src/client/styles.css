@@ -1462,8 +1462,14 @@ code {
 }
 
 .server-bar {
+  display: grid;
+  gap: 8px;
+}
+
+.server-bar__top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
 }

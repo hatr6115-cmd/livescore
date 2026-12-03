@@ -244,9 +244,19 @@ export function StreamPlayerModal({
       ? `${match.home.score} – ${match.away.score}`
       : "vs";
 
-  const nextCandidate = servers.findIndex(
-    (s, idx) => idx !== serverIdx && s.playable && serverHealth[idx] !== "down",
-  );
+  const nextCandidate = useMemo(() => {
+    const okNext = servers.findIndex(
+      (s, idx) => idx > serverIdx && s.playable && serverHealth[idx] === "ok",
+    );
+    if (okNext >= 0) return okNext;
+    const okWrap = servers.findIndex(
+      (s, idx) => idx !== serverIdx && s.playable && serverHealth[idx] === "ok",
+    );
+    if (okWrap >= 0) return okWrap;
+    return servers.findIndex(
+      (s, idx) => idx !== serverIdx && s.playable && serverHealth[idx] !== "down",
+    );
+  }, [servers, serverIdx, serverHealth]);
 
   return (
     <Modal
@@ -325,7 +335,21 @@ export function StreamPlayerModal({
             </div>
 
             <div className="server-bar">
-              <span className="muted server-bar__label">Servers</span>
+              <div className="server-bar__top">
+                <span className="muted server-bar__label">Servers</span>
+                {nextCandidate >= 0 && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      setPlayerError(null);
+                      setServerIdx(nextCandidate);
+                    }}
+                  >
+                    Next working server ({servers[nextCandidate].name})
+                  </button>
+                )}
+              </div>
               <div className="server-list" role="group" aria-label="Choose stream server">
                 {servers.map((srv, idx) => {
                   const health = serverHealth[idx];
