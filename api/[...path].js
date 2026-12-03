@@ -351,6 +351,31 @@ function buildDemoStandings(codes) {
     return { competition: code, name: compName, table: rows };
   });
 }
+var DEMO_SCORERS = {
+  PL: ["Bukayo Saka", "Erling Haaland", "Mohamed Salah", "Cole Palmer", "Alexander Isak"],
+  CL: ["Kylian Mbapp\xE9", "Harry Kane", "Robert Lewandowski", "Vin\xEDcius J\xFAnior", "Lautaro Mart\xEDnez"],
+  PD: ["Kylian Mbapp\xE9", "Robert Lewandowski", "Raphinha", "Juli\xE1n \xC1lvarez", "Nico Williams"],
+  SA: ["Lautaro Mart\xEDnez", "Marcus Thuram", "Mateo Retegui", "Du\u0161an Vlahovi\u0107", "Romelu Lukaku"],
+  BL1: ["Harry Kane", "Omar Marmoush", "Florian Wirtz", "Serhou Guirassy", "Benjamin \u0160e\u0161ko"],
+  FL1: ["Bradley Barcola", "Mason Greenwood", "Jonathan David", "Ousmane Demb\xE9l\xE9", "Alexandre Lacazette"]
+};
+function buildDemoScorers(code) {
+  const clubs = CLUBS[code] ?? [];
+  const names = DEMO_SCORERS[code] ?? [];
+  return names.map((player, idx) => {
+    const club = clubs[idx % clubs.length];
+    return {
+      rank: idx + 1,
+      player,
+      nationality: null,
+      team: toTeamInfo(club),
+      playedMatches: 14,
+      goals: Math.max(4, 15 - idx * 2),
+      assists: Math.max(1, 6 - idx),
+      penalties: idx % 2 === 0 ? 2 : 1
+    };
+  });
+}
 
 // src/server/normalizers.ts
 function buildInitials(name) {
@@ -645,6 +670,140 @@ function createFeed(deps = {}) {
   };
 }
 
+// src/server/scorers.ts
+var SCORERS_ENDPOINT = "https://api.football-data.org/v4/competitions";
+var SCORERS_CACHE_TTL_MS = 6e4;
+function normalizeScorers(raw) {
+  const body = raw;
+  if (!Array.isArray(body?.scorers)) return null;
+  const rows = [];
+  for (const item of body.scorers) {
+    const playerName = item?.player?.name?.trim();
+    if (!playerName) continue;
+    rows.push({
+      rank: rows.length + 1,
+      player: playerName,
+      nationality: item?.player?.nationality?.trim() || null,
+      team: normalizeTeam(item?.team),
+      playedMatches: numOrNull(item?.playedMatches),
+      goals: numOrNull(item?.goals) ?? 0,
+      assists: numOrNull(item?.assists),
+      penalties: numOrNull(item?.penalties)
+    });
+  }
+  return rows;
+}
+function createScorers(deps = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const token = deps.token?.trim() || void 0;
+  const cache = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
+  async function fetchUpstream(code) {
+    const res = await fetchImpl(`${SCORERS_ENDPOINT}/${code}/scorers?limit=20`, {
+      headers: {
+        "X-Auth-Token": token ?? "",
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (!res.ok) {
+      throw new Error(`Football-Data.org responded with HTTP ${res.status}`);
+    }
+    const rows = normalizeScorers(await res.json());
+    if (!rows) {
+      throw new Error("Football-Data.org returned an unexpected payload");
+    }
+    const entry = { scorers: rows, fetchedAt: now() };
+    cache.set(code, entry);
+    return entry;
+  }
+  function getOrFetch(code) {
+    const existing = inFlight.get(code);
+    if (existing) return existing;
+    const promise = fetchUpstream(code).finally(() => {
+      inFlight.delete(code);
+    });
+    inFlight.set(code, promise);
+    return promise;
+  }
+  async function getScorers(code, forceFresh = false) {
+    if (!token) {
+      return {
+        payload: {
+          state: "demo",
+          competition: code,
+          scorers: buildDemoScorers(code),
+          fetchedAt: null,
+          message: "Sample top scorers \u2014 no live data is connected."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    const currentMs = now();
+    const cached = cache.get(code);
+    const maxAge = forceFresh ? 3e3 : SCORERS_CACHE_TTL_MS;
+    if (cached && currentMs - cached.fetchedAt < maxAge) {
+      return {
+        payload: {
+          state: "live",
+          competition: code,
+          scorers: cached.scorers,
+          fetchedAt: new Date(cached.fetchedAt).toISOString(),
+          message: "Top scorers from Football-Data.org."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    try {
+      const entry = await getOrFetch(code);
+      return {
+        payload: {
+          state: "live",
+          competition: code,
+          scorers: entry.scorers,
+          fetchedAt: new Date(entry.fetchedAt).toISOString(),
+          message: "Top scorers from Football-Data.org."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    } catch (err) {
+      if (cached) {
+        return {
+          payload: {
+            state: "cached",
+            competition: code,
+            scorers: cached.scorers,
+            fetchedAt: new Date(cached.fetchedAt).toISOString(),
+            message: "Showing last saved top scorers."
+          },
+          status: 200,
+          cacheControl: "no-store"
+        };
+      }
+      return {
+        payload: {
+          state: "unavailable",
+          competition: code,
+          scorers: [],
+          fetchedAt: null,
+          message: "Top scorers are unavailable right now.",
+          error: err instanceof Error ? err.message : "Unknown upstream error"
+        },
+        status: 503,
+        cacheControl: "no-store"
+      };
+    }
+  }
+  return {
+    getScorers,
+    mode: () => token ? "live" : "demo"
+  };
+}
+
 // src/server/standings.ts
 var STANDINGS_ENDPOINT = "https://api.football-data.org/v4/competitions";
 var STANDINGS_CACHE_TTL_MS = 3e4;
@@ -782,6 +941,7 @@ function createStandings(deps = {}) {
 // src/server/app.ts
 var feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 var standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
+var scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 function parseTzOffset(raw) {
   const num = Number(raw);
   return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
@@ -809,6 +969,14 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
   }
   const fresh = c.req.query("fresh") === "1";
   const { payload, status, cacheControl } = await standings.getStandings(codes, fresh);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/scorers", async (c) => {
+  const code = (c.req.query("competition") ?? "PL").toUpperCase();
+  if (!isCompetitionCode(code)) {
+    return c.json({ error: "Unknown competition" }, 400);
+  }
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await scorers.getScorers(code, fresh);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 });
 var app = new Hono();

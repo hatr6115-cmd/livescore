@@ -3,6 +3,7 @@ import type {
   CompetitionCode,
   MatchDetailPayload,
   MatchesPayload,
+  ScorersPayload,
   StandingsPayload,
 } from "../shared/types";
 
@@ -111,5 +112,51 @@ export async function fetchStandings(
     return unavailableStandings(
       `The Eddysports API returned an unexpected response (HTTP ${res.status}).`,
     );
+  }
+}
+
+export async function fetchScorers(
+  competition: CompetitionCode,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<ScorersPayload> {
+  const suffix = fresh ? `&fresh=1&_=${Date.now()}` : "";
+  let res: Response;
+  try {
+    res = await fetch(
+      `/api/scorers?competition=${encodeURIComponent(competition)}${suffix}`,
+      {
+        signal,
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      },
+    );
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return {
+      state: "unavailable",
+      competition,
+      scorers: [],
+      fetchedAt: null,
+      message: "Top scorers are unavailable right now.",
+      error: "The Eddysports API could not be reached.",
+    };
+  }
+
+  try {
+    const body = (await res.json()) as ScorersPayload;
+    if (!body || typeof body.state !== "string" || !Array.isArray(body.scorers)) {
+      throw new Error("unexpected payload");
+    }
+    return body;
+  } catch {
+    return {
+      state: "unavailable",
+      competition,
+      scorers: [],
+      fetchedAt: null,
+      message: "Top scorers are unavailable right now.",
+      error: `The Eddysports API returned an unexpected response (HTTP ${res.status}).`,
+    };
   }
 }

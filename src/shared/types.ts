@@ -119,6 +119,26 @@ export interface StandingsPayload {
   error?: string;
 }
 
+export interface ScorerRow {
+  rank: number;
+  player: string;
+  nationality: string | null;
+  team: TeamInfo;
+  playedMatches: number | null;
+  goals: number;
+  assists: number | null;
+  penalties: number | null;
+}
+
+export interface ScorersPayload {
+  state: FeedState;
+  competition: CompetitionCode;
+  scorers: ScorerRow[];
+  fetchedAt: string | null;
+  message: string;
+  error?: string;
+}
+
 export function isLive(status: MatchStatus): boolean {
   return status === "IN_PLAY" || status === "PAUSED";
 }

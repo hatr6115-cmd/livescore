@@ -6,6 +6,7 @@ import type {
   FormResult,
   MatchItem,
   MatchStatus,
+  ScorerRow,
   StandingRow,
   TeamInfo,
 } from "../shared/types";
@@ -337,5 +338,32 @@ export function buildDemoStandings(codes: CompetitionCode[]): CompetitionTable[]
 
     const compName = COMPETITIONS.find((c) => c.code === code)?.name ?? code;
     return { competition: code, name: compName, table: rows };
+  });
+}
+
+const DEMO_SCORERS: Record<CompetitionCode, string[]> = {
+  PL: ["Bukayo Saka", "Erling Haaland", "Mohamed Salah", "Cole Palmer", "Alexander Isak"],
+  CL: ["Kylian Mbappé", "Harry Kane", "Robert Lewandowski", "Vinícius Júnior", "Lautaro Martínez"],
+  PD: ["Kylian Mbappé", "Robert Lewandowski", "Raphinha", "Julián Álvarez", "Nico Williams"],
+  SA: ["Lautaro Martínez", "Marcus Thuram", "Mateo Retegui", "Dušan Vlahović", "Romelu Lukaku"],
+  BL1: ["Harry Kane", "Omar Marmoush", "Florian Wirtz", "Serhou Guirassy", "Benjamin Šeško"],
+  FL1: ["Bradley Barcola", "Mason Greenwood", "Jonathan David", "Ousmane Dembélé", "Alexandre Lacazette"],
+};
+
+export function buildDemoScorers(code: CompetitionCode): ScorerRow[] {
+  const clubs = CLUBS[code] ?? [];
+  const names = DEMO_SCORERS[code] ?? [];
+  return names.map((player, idx) => {
+    const club = clubs[idx % clubs.length];
+    return {
+      rank: idx + 1,
+      player,
+      nationality: null,
+      team: toTeamInfo(club),
+      playedMatches: 14,
+      goals: Math.max(4, 15 - idx * 2),
+      assists: Math.max(1, 6 - idx),
+      penalties: idx % 2 === 0 ? 2 : 1,
+    };
   });
 }

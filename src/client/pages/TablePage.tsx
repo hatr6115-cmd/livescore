@@ -11,10 +11,12 @@ import {
   type FormResult,
   isFinished,
   type MatchItem,
+  type ScorerRow,
+  type ScorersPayload,
   type StandingsPayload,
   type TeamInfo,
 } from "../../shared/types";
-import { fetchStandings } from "../api";
+import { fetchScorers, fetchStandings } from "../api";
 import { useFeed } from "../App";
 import { Crest, SkeletonList, useDocumentTitle } from "../components";
 import { useFollowedClubs } from "../favorites";
@@ -209,16 +211,96 @@ function StandingsTable({
   );
 }
 
+function ScorersTable({
+  competition,
+  scorers,
+  filter,
+}: {
+  competition: CompetitionCode;
+  scorers: ScorerRow[];
+  filter: string;
+}) {
+  const query = filter.trim().toLowerCase();
+  const rows = query
+    ? scorers.filter(
+        (row) =>
+          row.player.toLowerCase().includes(query) ||
+          row.team.name.toLowerCase().includes(query) ||
+          row.team.shortName.toLowerCase().includes(query),
+      )
+    : scorers;
+
+  return (
+    <div className="table-wrap">
+      <table className="standings">
+        <caption className="sr-only">Top scorers</caption>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Player</th>
+            <th scope="col">Club</th>
+            <th scope="col" title="Matches played">
+              MP
+            </th>
+            <th scope="col">Goals</th>
+            <th scope="col" title="Assists">
+              Ast
+            </th>
+            <th scope="col" title="Penalties">
+              Pen
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={7} className="muted table-empty">
+                No scorer matches “{filter}”.
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => (
+              <tr key={`${row.player}-${row.team.name}`}>
+                <td className="num">{row.rank}</td>
+                <td>
+                  <strong>{row.player}</strong>
+                </td>
+                <td>
+                  <Link
+                    className="standing-team standing-team--link"
+                    to={`/?competition=${competition}&team=${encodeURIComponent(row.team.shortName)}`}
+                  >
+                    <Crest team={row.team} />
+                    <span>{row.team.shortName}</span>
+                  </Link>
+                </td>
+                <td className="num">{row.playedMatches ?? "—"}</td>
+                <td className="num standing-pts">{row.goals}</td>
+                <td className="num">{row.assists ?? "—"}</td>
+                <td className="num">{row.penalties ?? "—"}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function TablePage() {
   useDocumentTitle("Eddysports — Table");
   const [searchParams, setSearchParams] = useSearchParams();
   const initialParam = searchParams.get("competition")?.toUpperCase() ?? "";
+  const initialView = searchParams.get("view") === "scorers" ? "scorers" : "standings";
 
   const [competition, setCompetition] = useState<CompetitionCode>(
     isCompetitionCode(initialParam) ? initialParam : "PL",
   );
+  const [viewMode, setViewMode] = useState<"standings" | "scorers">(initialView);
   const [payload, setPayload] = useState<StandingsPayload | null>(null);
+  const [scorersPayload, setScorersPayload] = useState<ScorersPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [scorersLoading, setScorersLoading] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [clubFilter, setClubFilter] = useState("");
   const forceFreshRef = useRef(false);
@@ -231,7 +313,11 @@ export function TablePage() {
     if (isCompetitionCode(param) && param !== competition) {
       setCompetition(param);
     }
-  }, [searchParams, competition]);
+    const viewParam = searchParams.get("view") === "scorers" ? "scorers" : "standings";
+    if (viewParam !== viewMode) {
+      setViewMode(viewParam);
+    }
+  }, [searchParams, competition, viewMode]);
 
   const reload = useCallback((fresh = true) => {
     forceFreshRef.current = fresh;
@@ -242,18 +328,31 @@ export function TablePage() {
     const controller = new AbortController();
     const fresh = forceFreshRef.current;
     forceFreshRef.current = false;
-    setLoading(true);
-    fetchStandings(competition, controller.signal, fresh)
-      .then((next) => {
-        if (!controller.signal.aborted) setPayload(next);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+
+    if (viewMode === "standings") {
+      setLoading(true);
+      fetchStandings(competition, controller.signal, fresh)
+        .then((next) => {
+          if (!controller.signal.aborted) setPayload(next);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else {
+      setScorersLoading(true);
+      fetchScorers(competition, controller.signal, fresh)
+        .then((next) => {
+          if (!controller.signal.aborted) setScorersPayload(next);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted) setScorersLoading(false);
+        });
+    }
 
     return () => controller.abort();
-  }, [competition, refreshTick]);
+  }, [competition, viewMode, refreshTick]);
 
   useEffect(() => {
     const timer = setInterval(() => reload(false), POLL_INTERVAL_MS);
@@ -263,7 +362,13 @@ export function TablePage() {
   const selectCompetition = (code: CompetitionCode) => {
     setCompetition(code);
     setClubFilter("");
-    setSearchParams({ competition: code });
+    setSearchParams(viewMode === "scorers" ? { competition: code, view: "scorers" } : { competition: code });
+  };
+
+  const selectViewMode = (mode: "standings" | "scorers") => {
+    setViewMode(mode);
+    setClubFilter("");
+    setSearchParams(mode === "scorers" ? { competition, view: "scorers" } : { competition });
   };
 
   const currentComp = useMemo(
@@ -271,16 +376,39 @@ export function TablePage() {
     [competition],
   );
   const activeTable = payload?.tables.find((t) => t.competition === competition) ?? null;
+  const activeScorers =
+    scorersPayload && scorersPayload.competition === competition ? scorersPayload.scorers : null;
+  const activeStatePayload = viewMode === "standings" ? payload : scorersPayload;
+  const activeBusy = viewMode === "standings" ? loading : scorersLoading;
 
   return (
     <div className="container page">
       <header className="page-hero">
-        <p className="eyebrow">League table</p>
-        <h1>Table</h1>
+        <p className="eyebrow">League table & leaders</p>
+        <h1>{viewMode === "standings" ? "Table" : "Top Scorers"}</h1>
         <p className="lede">
-          Points, goals and recent form for every club in the six competitions Eddysports covers.
+          Points, goals, form and top scorers across the six competitions on Eddysports.
         </p>
       </header>
+
+      <div className="chips" role="group" aria-label="Choose view">
+        <button
+          type="button"
+          className={`chip${viewMode === "standings" ? " is-active" : ""}`}
+          aria-pressed={viewMode === "standings"}
+          onClick={() => selectViewMode("standings")}
+        >
+          Standings
+        </button>
+        <button
+          type="button"
+          className={`chip${viewMode === "scorers" ? " is-active" : ""}`}
+          aria-pressed={viewMode === "scorers"}
+          onClick={() => selectViewMode("scorers")}
+        >
+          Top Scorers
+        </button>
+      </div>
 
       <div className="tabs table-tabs" role="group" aria-label="Choose a competition">
         {COMPETITIONS.map((comp) => (
@@ -296,46 +424,116 @@ export function TablePage() {
         ))}
       </div>
 
-      {payload?.state === "unavailable" ? (
+      {activeStatePayload?.state === "unavailable" ? (
         <div className="notice notice--error" role="alert">
           <div>
-            <strong>Standings are unavailable right now.</strong>
-            <p>{payload.error ?? "The Eddysports API could not be reached."}</p>
+            <strong>
+              {viewMode === "standings"
+                ? "Standings are unavailable right now."
+                : "Top scorers are unavailable right now."}
+            </strong>
+            <p>{activeStatePayload.error ?? "The Eddysports API could not be reached."}</p>
           </div>
-          <button type="button" className="btn btn--sm" onClick={() => reload(true)} disabled={loading}>
-            {loading ? "Trying…" : "Try again"}
+          <button type="button" className="btn btn--sm" onClick={() => reload(true)} disabled={activeBusy}>
+            {activeBusy ? "Trying…" : "Try again"}
           </button>
         </div>
-      ) : payload && payload.state !== "live" ? (
-        <div className={`notice notice--${payload.state}`}>
-          <p>{payload.message}</p>
+      ) : activeStatePayload && activeStatePayload.state !== "live" ? (
+        <div className={`notice notice--${activeStatePayload.state}`}>
+          <p>{activeStatePayload.message}</p>
           <button
             type="button"
             className="btn btn--ghost btn--sm"
             onClick={() => reload(true)}
-            disabled={loading}
+            disabled={activeBusy}
           >
-            {loading ? "Refreshing…" : "Refresh"}
+            {activeBusy ? "Refreshing…" : "Refresh"}
           </button>
         </div>
       ) : null}
 
-      {loading && !activeTable ? (
-        <SkeletonList rows={10} />
-      ) : activeTable ? (
+      {viewMode === "standings" ? (
+        loading && !activeTable ? (
+          <SkeletonList rows={10} />
+        ) : activeTable ? (
+          <>
+            <div className="table-header-row">
+              <h2 className="table-title">{currentComp.name}</h2>
+              <div className="table-actions">
+                <div className="search-box search-box--compact">
+                  <label className="sr-only" htmlFor="club-filter">
+                    Filter clubs
+                  </label>
+                  <input
+                    id="club-filter"
+                    type="search"
+                    className="search-input"
+                    placeholder="Filter clubs…"
+                    value={clubFilter}
+                    onChange={(e) => setClubFilter(e.target.value)}
+                  />
+                  {clubFilter && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      aria-label="Clear club filter"
+                      onClick={() => setClubFilter("")}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => reload(true)}
+                  disabled={loading}
+                >
+                  {loading ? "Syncing…" : "Refresh"}
+                </button>
+              </div>
+            </div>
+
+            <StandingsTable
+              table={activeTable}
+              feedMatches={feedPayload?.matches ?? []}
+              clubFilter={clubFilter}
+              isClubFollowed={isClubFollowed}
+              onToggleFollowClub={toggleFollowClub}
+            />
+
+            <div className="table-legend">
+              <p className="muted table-note">{currentComp.tableNote}</p>
+              <div className="legend-keys" aria-hidden="true">
+                <span className="legend-key legend-key--ucl">
+                  {currentComp.code === "CL" ? "Round of 16" : "Champions League"}
+                </span>
+                {currentComp.playoffRange && (
+                  <span className="legend-key legend-key--playoff">Play-off</span>
+                )}
+                <span className="legend-key legend-key--rel">
+                  {currentComp.code === "CL" ? "Eliminated" : "Relegation"}
+                </span>
+              </div>
+            </div>
+          </>
+        ) : null
+      ) : scorersLoading && !activeScorers ? (
+        <SkeletonList rows={8} />
+      ) : activeScorers ? (
         <>
           <div className="table-header-row">
-            <h2 className="table-title">{currentComp.name}</h2>
+            <h2 className="table-title">{currentComp.name} · Top Scorers</h2>
             <div className="table-actions">
               <div className="search-box search-box--compact">
-                <label className="sr-only" htmlFor="club-filter">
-                  Filter clubs
+                <label className="sr-only" htmlFor="scorer-filter">
+                  Filter players or clubs
                 </label>
                 <input
-                  id="club-filter"
+                  id="scorer-filter"
                   type="search"
                   className="search-input"
-                  placeholder="Filter clubs…"
+                  placeholder="Filter player or club…"
                   value={clubFilter}
                   onChange={(e) => setClubFilter(e.target.value)}
                 />
@@ -343,7 +541,7 @@ export function TablePage() {
                   <button
                     type="button"
                     className="search-clear"
-                    aria-label="Clear club filter"
+                    aria-label="Clear filter"
                     onClick={() => setClubFilter("")}
                   >
                     ×
@@ -354,35 +552,18 @@ export function TablePage() {
                 type="button"
                 className="btn btn--ghost btn--sm"
                 onClick={() => reload(true)}
-                disabled={loading}
+                disabled={scorersLoading}
               >
-                {loading ? "Syncing…" : "Refresh"}
+                {scorersLoading ? "Syncing…" : "Refresh"}
               </button>
             </div>
           </div>
 
-          <StandingsTable
-            table={activeTable}
-            feedMatches={feedPayload?.matches ?? []}
-            clubFilter={clubFilter}
-            isClubFollowed={isClubFollowed}
-            onToggleFollowClub={toggleFollowClub}
+          <ScorersTable
+            competition={competition}
+            scorers={activeScorers}
+            filter={clubFilter}
           />
-
-          <div className="table-legend">
-            <p className="muted table-note">{currentComp.tableNote}</p>
-            <div className="legend-keys" aria-hidden="true">
-              <span className="legend-key legend-key--ucl">
-                {currentComp.code === "CL" ? "Round of 16" : "Champions League"}
-              </span>
-              {currentComp.playoffRange && (
-                <span className="legend-key legend-key--playoff">Play-off</span>
-              )}
-              <span className="legend-key legend-key--rel">
-                {currentComp.code === "CL" ? "Eliminated" : "Relegation"}
-              </span>
-            </div>
-          </div>
         </>
       ) : null}
     </div>

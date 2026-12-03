@@ -2,10 +2,12 @@ import { Hono } from "hono";
 import { trimTrailingSlash } from "hono/trailing-slash";
 import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
 import { createFeed } from "./feed";
+import { createScorers } from "./scorers";
 import { createStandings } from "./standings";
 
 const feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 const standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
+const scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 
 function parseTzOffset(raw: string | undefined): number {
   const num = Number(raw);
@@ -41,6 +43,15 @@ const api = new Hono()
 
     const fresh = c.req.query("fresh") === "1";
     const { payload, status, cacheControl } = await standings.getStandings(codes, fresh);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/scorers", async (c) => {
+    const code = (c.req.query("competition") ?? "PL").toUpperCase();
+    if (!isCompetitionCode(code)) {
+      return c.json({ error: "Unknown competition" }, 400);
+    }
+    const fresh = c.req.query("fresh") === "1";
+    const { payload, status, cacheControl } = await scorers.getScorers(code, fresh);
     return c.json(payload, status, { "Cache-Control": cacheControl });
   });
 
