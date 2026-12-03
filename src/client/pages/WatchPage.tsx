@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { StreamMatch, StreamsPayload } from "../../shared/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isFinished, isLive, type MatchItem, type StreamMatch, type StreamsPayload } from "../../shared/types";
 import {
   embedUrl,
   thumbnailUrl,
@@ -8,11 +8,68 @@ import {
   watchUrl,
 } from "../../shared/videos";
 import { fetchStreams, fetchVideos } from "../api";
+import { useFeed } from "../App";
 import { Modal, SkeletonList, useDocumentTitle } from "../components";
 import { formatDateTime, formatPublished } from "../format";
 import { StreamPlayerModal } from "../StreamPlayer";
 
 type WatchTab = "streams" | "highlights";
+
+const STREAMS_POLL_MS = 10_000;
+
+function normalizeClubTokens(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\b(fc|cf|sc|ac|as|sv|vfl|vfb|rb|1\.|afc|united|city)\b/g, " ")
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sameClub(streamName: string, feedTeam: { name: string; shortName: string }): boolean {
+  const s = streamName.toLowerCase().trim();
+  const n = feedTeam.name.toLowerCase().trim();
+  const sn = feedTeam.shortName.toLowerCase().trim();
+  if (s === n || s === sn || s.includes(sn) || sn.includes(s)) return true;
+
+  const st = normalizeClubTokens(streamName);
+  const nt = normalizeClubTokens(feedTeam.name);
+  const snt = normalizeClubTokens(feedTeam.shortName);
+  return (st.length >= 3 && (st === nt || st === snt || nt.includes(st) || st.includes(snt)));
+}
+
+function mergeWithLiveFeed(stream: StreamMatch, feedMatches: MatchItem[]): StreamMatch {
+  const match = feedMatches.find(
+    (fm) =>
+      (sameClub(stream.home.name, fm.home) && sameClub(stream.away.name, fm.away)) ||
+      (sameClub(stream.home.name, fm.away) && sameClub(stream.away.name, fm.home)),
+  );
+  if (!match) return stream;
+
+  const swapped = sameClub(stream.home.name, match.away);
+  const homeScore = swapped ? match.score.fullTime.away : match.score.fullTime.home;
+  const awayScore = swapped ? match.score.fullTime.home : match.score.fullTime.away;
+
+  const status: StreamMatch["status"] = isLive(match.status)
+    ? "live"
+    : isFinished(match.status)
+      ? "finished"
+      : stream.status;
+
+  return {
+    ...stream,
+    status,
+    liveMinute: isLive(match.status) ? match.minute : null,
+    home: {
+      ...stream.home,
+      score: homeScore !== null ? String(homeScore) : stream.home.score,
+    },
+    away: {
+      ...stream.away,
+      score: awayScore !== null ? String(awayScore) : stream.away.score,
+    },
+  };
+}
 
 function TeamBadge({ name, logo }: { name: string; logo: string | null }) {
   const [failed, setFailed] = useState(false);
@@ -56,26 +113,41 @@ function StreamCard({
   match: StreamMatch;
   onWatch: (match: StreamMatch) => void;
 }) {
-  const isLive = match.status === "live";
-  const hasScore = isLive && match.home.score !== null && match.away.score !== null;
+  const live = match.status === "live";
+  const finished = match.status === "finished";
+  const hasScore =
+    (live || finished) && match.home.score !== null && match.away.score !== null;
 
   return (
     <button
       type="button"
-      className={`stream-card${isLive ? " stream-card--live" : ""}`}
+      className={`stream-card${live ? " stream-card--live" : ""}`}
       onClick={() => onWatch(match)}
     >
       <div className="stream-card__head">
         <span className="stream-card__league">
           {match.leagueLogo && (
-            <img className="stream-card__league-logo" src={match.leagueLogo} alt="" width={16} height={16} />
+            <img
+              className="stream-card__league-logo"
+              src={match.leagueLogo}
+              alt=""
+              width={16}
+              height={16}
+            />
           )}
           <span>{match.leagueName}</span>
         </span>
-        {isLive ? (
-          <span className="tag tag--live">Live</span>
+        {live ? (
+          <span className="tag tag--live">
+            {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
+          </span>
+        ) : finished ? (
+          <span className="tag">FT</span>
         ) : (
-          <span className="tag">{formatDateTime(match.matchTime).split(",").slice(1).join(",").trim() || formatDateTime(match.matchTime)}</span>
+          <span className="tag">
+            {formatDateTime(match.matchTime).split(",").slice(1).join(",").trim() ||
+              formatDateTime(match.matchTime)}
+          </span>
         )}
       </div>
 
@@ -151,6 +223,8 @@ export function WatchPage() {
   useDocumentTitle("Eddysports — Watch");
   const [tab, setTab] = useState<WatchTab>("streams");
 
+  const { payload: feedPayload, reload: reloadFeed } = useFeed();
+
   // Live streams state
   const [streamsPayload, setStreamsPayload] = useState<StreamsPayload | null>(null);
   const [streamsLoading, setStreamsLoading] = useState(true);
@@ -158,7 +232,8 @@ export function WatchPage() {
   const [streamQuery, setStreamQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [streamsTick, setStreamsTick] = useState(0);
-  const [activeStream, setActiveStream] = useState<StreamMatch | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const forceStreamsRef = useRef(false);
 
   // Highlights state
   const [compFilter, setCompFilter] = useState("ALL");
@@ -167,9 +242,16 @@ export function WatchPage() {
   const [videosTick, setVideosTick] = useState(0);
   const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
 
-  const reloadStreams = useCallback(() => {
-    setStreamsTick((t) => t + 1);
-  }, []);
+  const reloadStreams = useCallback(
+    (fresh = true) => {
+      if (fresh) {
+        forceStreamsRef.current = true;
+        reloadFeed(true);
+      }
+      setStreamsTick((t) => t + 1);
+    },
+    [reloadFeed],
+  );
 
   const reloadVideos = useCallback(() => {
     setVideosTick((t) => t + 1);
@@ -177,8 +259,10 @@ export function WatchPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    const fresh = forceStreamsRef.current;
+    forceStreamsRef.current = false;
     setStreamsLoading(true);
-    fetchStreams(controller.signal, streamsTick > 0)
+    fetchStreams(controller.signal, fresh)
       .then((res) => {
         if (!controller.signal.aborted) setStreamsPayload(res);
       })
@@ -188,6 +272,23 @@ export function WatchPage() {
       });
     return () => controller.abort();
   }, [streamsTick]);
+
+  // Real-time auto-polling for streams when on Watch -> Live streams
+  useEffect(() => {
+    if (tab !== "streams") return;
+    const timer = setInterval(() => reloadStreams(false), STREAMS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [tab, reloadStreams]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && tab === "streams") {
+        reloadStreams(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [tab, reloadStreams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,7 +304,24 @@ export function WatchPage() {
     return () => controller.abort();
   }, [videosTick]);
 
-  const streamMatches = streamsPayload?.matches ?? [];
+  // Merge live Football-Data.org scores onto matching stream cards for instant score sync
+  const streamMatches = useMemo(() => {
+    const raw = streamsPayload?.matches ?? [];
+    const feedMatches = feedPayload?.matches ?? [];
+    return raw
+      .map((s) => mergeWithLiveFeed(s, feedMatches))
+      .sort((a, b) => {
+        if (a.status === "live" && b.status !== "live") return -1;
+        if (a.status !== "live" && b.status === "live") return 1;
+        return Date.parse(a.matchTime) - Date.parse(b.matchTime);
+      });
+  }, [streamsPayload, feedPayload]);
+
+  const activeStream = useMemo(
+    () => (activeStreamId ? streamMatches.find((m) => m.id === activeStreamId) ?? null : null),
+    [streamMatches, activeStreamId],
+  );
+
   const liveStreamCount = useMemo(
     () => streamMatches.filter((m) => m.status === "live").length,
     [streamMatches],
@@ -258,7 +376,9 @@ export function WatchPage() {
           onClick={() => setTab("streams")}
         >
           Live streams
-          <span className="tab__count">{liveStreamCount > 0 ? liveStreamCount : streamMatches.length}</span>
+          <span className="tab__count">
+            {liveStreamCount > 0 ? liveStreamCount : streamMatches.length}
+          </span>
         </button>
         <button
           type="button"
@@ -309,7 +429,7 @@ export function WatchPage() {
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"
-                onClick={reloadStreams}
+                onClick={() => reloadStreams(true)}
                 disabled={streamsLoading}
               >
                 {streamsLoading ? "Syncing…" : "Refresh"}
@@ -350,7 +470,7 @@ export function WatchPage() {
               <button
                 type="button"
                 className="btn btn--sm"
-                onClick={reloadStreams}
+                onClick={() => reloadStreams(true)}
                 disabled={streamsLoading}
               >
                 Try again
@@ -379,7 +499,11 @@ export function WatchPage() {
           ) : (
             <div className="stream-grid">
               {visibleStreams.map((match) => (
-                <StreamCard key={match.id} match={match} onWatch={setActiveStream} />
+                <StreamCard
+                  key={match.id}
+                  match={match}
+                  onWatch={(m) => setActiveStreamId(m.id)}
+                />
               ))}
             </div>
           )}
@@ -435,7 +559,10 @@ export function WatchPage() {
       )}
 
       {activeStream && (
-        <StreamPlayerModal match={activeStream} onClose={() => setActiveStream(null)} />
+        <StreamPlayerModal
+          match={activeStream}
+          onClose={() => setActiveStreamId(null)}
+        />
       )}
 
       {activeVideo && (

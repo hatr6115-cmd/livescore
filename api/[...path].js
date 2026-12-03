@@ -1022,7 +1022,8 @@ function createStandings(deps = {}) {
 // src/server/streams.ts
 var RAPIDAPI_HOST = "football-live-streaming-api.p.rapidapi.com";
 var STREAMS_BASE = `https://${RAPIDAPI_HOST}`;
-var STREAMS_CACHE_TTL_MS = 15e3;
+var STREAMS_CACHE_TTL_MS = 8e3;
+var STREAMS_FORCE_MIN_AGE_MS = 2e3;
 function safeHttpsUrl(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -1168,7 +1169,7 @@ function createStreams(deps = {}) {
       };
     }
     const currentMs = now();
-    const maxAge = forceFresh ? 3e3 : STREAMS_CACHE_TTL_MS;
+    const maxAge = forceFresh ? STREAMS_FORCE_MIN_AGE_MS : STREAMS_CACHE_TTL_MS;
     if (cache && currentMs - cache.fetchedAt < maxAge) {
       return {
         payload: {

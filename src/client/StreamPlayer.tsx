@@ -3,6 +3,31 @@ import type { StreamMatch, StreamServer } from "../shared/types";
 import { Modal } from "./components";
 import { formatDateTime } from "./format";
 
+const PROBE_TIMEOUT_MS = 3_500;
+const CONNECT_WATCHDOG_MS = 6_000;
+
+async function probeServer(url: string, signal: AbortSignal): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const onParentAbort = () => controller.abort();
+  signal.addEventListener("abort", onParentAbort, { once: true });
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    if (!res.ok) return false;
+    const text = await res.text();
+    return text.includes("#EXTM3U");
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export function StreamPlayerModal({
   match,
   onClose,
@@ -11,31 +36,91 @@ export function StreamPlayerModal({
   onClose: () => void;
 }) {
   const servers = match.servers;
-  const [serverIdx, setServerIdx] = useState(0);
-  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [serverIdx, setServerIdx] = useState<number>(() => {
+    const firstHls = servers.findIndex((s) => s.playable);
+    return firstHls >= 0 ? firstHls : 0;
+  });
+  const [probing, setProbing] = useState(false);
   const [buffering, setBuffering] = useState(false);
+  const [mutedNotice, setMutedNotice] = useState(false);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [serverHealth, setServerHealth] = useState<Record<number, "ok" | "down">>({});
   const videoRef = useRef<HTMLVideoElement>(null);
+  const failedIndicesRef = useRef<Set<number>>(new Set());
+  const serversRef = useRef(servers);
+  serversRef.current = servers;
+  const serverHealthRef = useRef(serverHealth);
+  serverHealthRef.current = serverHealth;
 
   const activeServer: StreamServer | null = useMemo(
     () => servers[serverIdx] ?? null,
     [servers, serverIdx],
   );
+  const activeUrl = activeServer?.url ?? "";
+  const activePlayable = activeServer?.playable ?? false;
+  const activeFormat = activeServer?.format ?? "other";
+  const activeName = activeServer?.name ?? "Server";
 
+  // Fast parallel probe across HLS servers only when a new match opens
   useEffect(() => {
-    setServerIdx(0);
+    const list = serversRef.current;
+    failedIndicesRef.current = new Set();
+    setServerHealth({});
     setPlayerError(null);
+    setMutedNotice(false);
+
+    const hlsIndices = list
+      .map((s, idx) => (s.playable ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    if (hlsIndices.length === 0) {
+      setServerIdx(0);
+      setProbing(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setProbing(true);
+    let picked = false;
+
+    const batch = hlsIndices.slice(0, 16);
+    Promise.all(
+      batch.map(async (idx) => {
+        const ok = await probeServer(list[idx].url, controller.signal);
+        if (controller.signal.aborted) return;
+
+        setServerHealth((prev) => ({ ...prev, [idx]: ok ? "ok" : "down" }));
+        if (!ok) {
+          failedIndicesRef.current.add(idx);
+        } else if (!picked) {
+          picked = true;
+          setServerIdx(idx);
+          setProbing(false);
+        }
+      }),
+    ).then(() => {
+      if (!controller.signal.aborted) {
+        setProbing(false);
+        if (!picked) {
+          setServerIdx(hlsIndices[0]);
+        }
+      }
+    });
+
+    return () => controller.abort();
   }, [match.id]);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeServer) return;
+    if (!video || !activeUrl || probing) return;
 
     setPlayerError(null);
+    setMutedNotice(false);
 
-    if (!activeServer.playable) {
+    if (!activePlayable) {
       setBuffering(false);
       setPlayerError(
-        `${activeServer.name} uses ${activeServer.format.toUpperCase()} format, which cannot play directly in this player. Switch to an HLS server or open the link externally.`,
+        `${activeName} uses ${activeFormat.toUpperCase()} format, which cannot play inline. Switch to an HLS server or open the link directly.`,
       );
       return;
     }
@@ -43,18 +128,64 @@ export function StreamPlayerModal({
     setBuffering(true);
     let hls: import("hls.js").default | null = null;
     let cancelled = false;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+
+    const advanceToNextWorkingServer = (reason: string) => {
+      if (cancelled) return;
+      failedIndicesRef.current.add(serverIdx);
+      setServerHealth((prev) => ({ ...prev, [serverIdx]: "down" }));
+
+      const list = serversRef.current;
+      const health = serverHealthRef.current;
+      const nextIdx = list.findIndex(
+        (s, idx) =>
+          s.playable &&
+          !failedIndicesRef.current.has(idx) &&
+          health[idx] !== "down",
+      );
+
+      if (nextIdx >= 0 && nextIdx !== serverIdx) {
+        setServerIdx(nextIdx);
+      } else {
+        setBuffering(false);
+        setPlayerError(reason);
+      }
+    };
+
+    const startPlayback = () => {
+      if (cancelled) return;
+      video.play().catch(() => {
+        if (cancelled) return;
+        // Browser autoplay policy blocked unmuted playback -> retry muted with unmute pill
+        video.muted = true;
+        setMutedNotice(true);
+        video.play().catch(() => {
+          if (!cancelled) setBuffering(false);
+        });
+      });
+    };
 
     const handlePlaying = () => {
-      if (!cancelled) setBuffering(false);
+      if (cancelled) return;
+      setBuffering(false);
+      setServerHealth((prev) => ({ ...prev, [serverIdx]: "ok" }));
+      if (watchdog) clearTimeout(watchdog);
     };
 
     video.addEventListener("playing", handlePlaying);
 
+    watchdog = setTimeout(() => {
+      if (!cancelled && video.readyState < 2) {
+        hls?.destroy();
+        advanceToNextWorkingServer(
+          "No responding HLS stream was found right now. Try another server or open the stream link directly.",
+        );
+      }
+    }, CONNECT_WATCHDOG_MS);
+
     if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = activeServer.url;
-      video.play().catch(() => {
-        if (!cancelled) setBuffering(false);
-      });
+      video.src = activeUrl;
+      startPlayback();
     } else {
       import("hls.js")
         .then(({ default: Hls }) => {
@@ -67,23 +198,19 @@ export function StreamPlayerModal({
           hls = new Hls({
             enableWorker: true,
             lowLatencyMode: true,
+            manifestLoadingTimeOut: 4_500,
+            manifestLoadingMaxRetry: 0,
+            fragLoadingTimeOut: 6_000,
           });
-          hls.loadSource(activeServer.url);
+          hls.loadSource(activeUrl);
           hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (!cancelled) {
-              video.play().catch(() => {
-                if (!cancelled) setBuffering(false);
-              });
-            }
-          });
+          hls.on(Hls.Events.MANIFEST_PARSED, startPlayback);
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal && !cancelled) {
-              setBuffering(false);
-              setPlayerError(
+              hls?.destroy();
+              advanceToNextWorkingServer(
                 "This stream server blocked embedded playback or timed out. Try another server below.",
               );
-              hls?.destroy();
             }
           });
         })
@@ -97,21 +224,29 @@ export function StreamPlayerModal({
 
     return () => {
       cancelled = true;
+      if (watchdog) clearTimeout(watchdog);
       video.removeEventListener("playing", handlePlaying);
       hls?.destroy();
       video.removeAttribute("src");
       video.load();
     };
-  }, [activeServer]);
+  }, [activeUrl, activePlayable, activeFormat, activeName, probing, serverIdx]);
 
-  const nextHlsIndex = servers.findIndex(
-    (s, idx) => idx > serverIdx && s.playable,
-  );
+  const handleUnmute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = false;
+    setMutedNotice(false);
+  };
 
   const scoreLine =
     match.status !== "upcoming" && match.home.score !== null && match.away.score !== null
       ? `${match.home.score} – ${match.away.score}`
       : "vs";
+
+  const nextCandidate = servers.findIndex(
+    (s, idx) => idx !== serverIdx && s.playable && serverHealth[idx] !== "down",
+  );
 
   return (
     <Modal
@@ -123,7 +258,9 @@ export function StreamPlayerModal({
         <div className="stream-modal__meta">
           <span className="muted">{match.leagueName}</span>
           {match.status === "live" ? (
-            <span className="tag tag--live">Live</span>
+            <span className="tag tag--live">
+              {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
+            </span>
           ) : (
             <span className="tag">{formatDateTime(match.matchTime)}</span>
           )}
@@ -147,20 +284,29 @@ export function StreamPlayerModal({
                 preload="auto"
                 className="stream-video"
               />
-              {buffering && !playerError && (
-                <div className="stream-overlay">Connecting to {activeServer?.name}…</div>
+              {mutedNotice && !playerError && (
+                <button type="button" className="unmute-btn" onClick={handleUnmute}>
+                  🔇 Tap to unmute
+                </button>
+              )}
+              {(probing || buffering) && !playerError && (
+                <div className="stream-overlay">
+                  {probing
+                    ? "Finding fastest working stream server…"
+                    : `Connecting to ${activeServer?.name}…`}
+                </div>
               )}
               {playerError && (
                 <div className="stream-overlay stream-overlay--error">
                   <p>{playerError}</p>
                   <div className="stream-overlay__actions">
-                    {nextHlsIndex !== -1 && (
+                    {nextCandidate >= 0 && (
                       <button
                         type="button"
                         className="btn btn--sm"
-                        onClick={() => setServerIdx(nextHlsIndex)}
+                        onClick={() => setServerIdx(nextCandidate)}
                       >
-                        Try {servers[nextHlsIndex].name}
+                        Try {servers[nextCandidate].name}
                       </button>
                     )}
                     {activeServer && (
@@ -181,18 +327,25 @@ export function StreamPlayerModal({
             <div className="server-bar">
               <span className="muted server-bar__label">Servers</span>
               <div className="server-list" role="group" aria-label="Choose stream server">
-                {servers.map((srv, idx) => (
-                  <button
-                    key={`${srv.name}-${idx}`}
-                    type="button"
-                    className={`chip server-btn${idx === serverIdx ? " is-active" : ""}`}
-                    aria-pressed={idx === serverIdx}
-                    onClick={() => setServerIdx(idx)}
-                  >
-                    {srv.name}
-                    <span className="server-btn__fmt">{srv.format.toUpperCase()}</span>
-                  </button>
-                ))}
+                {servers.map((srv, idx) => {
+                  const health = serverHealth[idx];
+                  return (
+                    <button
+                      key={`${srv.name}-${idx}`}
+                      type="button"
+                      className={`chip server-btn${idx === serverIdx ? " is-active" : ""}${health === "down" ? " server-btn--down" : ""}`}
+                      aria-pressed={idx === serverIdx}
+                      onClick={() => {
+                        setPlayerError(null);
+                        setServerIdx(idx);
+                      }}
+                    >
+                      {health === "ok" && <span className="server-dot server-dot--ok" aria-hidden="true" />}
+                      {srv.name}
+                      <span className="server-btn__fmt">{srv.format.toUpperCase()}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </>

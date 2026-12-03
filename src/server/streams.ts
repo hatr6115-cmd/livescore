@@ -8,7 +8,8 @@ import type {
 
 const RAPIDAPI_HOST = "football-live-streaming-api.p.rapidapi.com";
 const STREAMS_BASE = `https://${RAPIDAPI_HOST}`;
-export const STREAMS_CACHE_TTL_MS = 15_000;
+export const STREAMS_CACHE_TTL_MS = 8_000;
+export const STREAMS_FORCE_MIN_AGE_MS = 2_000;
 
 interface RawServer {
   name?: unknown;
@@ -249,7 +250,7 @@ export function createStreams(deps: StreamsDependencies = {}) {
     }
 
     const currentMs = now();
-    const maxAge = forceFresh ? 3_000 : STREAMS_CACHE_TTL_MS;
+    const maxAge = forceFresh ? STREAMS_FORCE_MIN_AGE_MS : STREAMS_CACHE_TTL_MS;
 
     if (cache && currentMs - cache.fetchedAt < maxAge) {
       return {

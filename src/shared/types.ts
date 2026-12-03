@@ -191,6 +191,7 @@ export interface StreamMatch {
   id: string;
   matchTime: string;
   status: "live" | "upcoming" | "finished";
+  liveMinute?: number | null;
   leagueName: string;
   leagueLogo: string | null;
   home: StreamTeam;
