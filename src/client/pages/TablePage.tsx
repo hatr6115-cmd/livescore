@@ -1,0 +1,349 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  COMPETITIONS,
+  COMPETITION_BY_CODE,
+  isCompetitionCode,
+} from "../../shared/competitions";
+import {
+  type CompetitionCode,
+  type CompetitionTable,
+  type FormResult,
+  isFinished,
+  type MatchItem,
+  type StandingsPayload,
+} from "../../shared/types";
+import { fetchStandings } from "../api";
+import { useFeed } from "../App";
+import { Crest, SkeletonList, useDocumentTitle } from "../components";
+
+const POLL_INTERVAL_MS = 60_000;
+
+function rowZoneClass(code: CompetitionCode, position: number): string {
+  const comp = COMPETITION_BY_CODE[code];
+  if (!comp) return "";
+  if (position <= comp.uclEnd) return " standing--ucl";
+  if (comp.playoffRange && position >= comp.playoffRange[0] && position <= comp.playoffRange[1]) {
+    return " standing--playoff";
+  }
+  if (comp.relStart && position >= comp.relStart) return " standing--rel";
+  return "";
+}
+
+function deriveTeamForm(
+  teamName: string,
+  shortName: string,
+  matches: MatchItem[],
+  code: CompetitionCode,
+): FormResult[] {
+  const relevant = matches
+    .filter(
+      (m) =>
+        m.competition === code &&
+        isFinished(m.status) &&
+        m.score.fullTime.home !== null &&
+        m.score.fullTime.away !== null &&
+        (m.home.name === teamName ||
+          m.home.shortName === shortName ||
+          m.away.name === teamName ||
+          m.away.shortName === shortName),
+    )
+    .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate))
+    .slice(-5);
+
+  return relevant.map((m) => {
+    const isHome = m.home.name === teamName || m.home.shortName === shortName;
+    const gf = isHome ? m.score.fullTime.home! : m.score.fullTime.away!;
+    const ga = isHome ? m.score.fullTime.away! : m.score.fullTime.home!;
+    return gf > ga ? "W" : gf === ga ? "D" : "L";
+  });
+}
+
+function FormBadges({ form }: { form: FormResult[] }) {
+  if (form.length === 0) {
+    return <span className="muted">—</span>;
+  }
+  return (
+    <span className="form" aria-label={`Recent form: ${form.join(", ")}`}>
+      {form.map((res, idx) => (
+        <span key={idx} className={`form-chip form-chip--${res.toLowerCase()}`}>
+          {res}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function StandingsTable({
+  table,
+  feedMatches,
+  clubFilter,
+}: {
+  table: CompetitionTable;
+  feedMatches: MatchItem[];
+  clubFilter: string;
+}) {
+  const query = clubFilter.trim().toLowerCase();
+  const rows = query
+    ? table.table.filter(
+        (row) =>
+          row.team.name.toLowerCase().includes(query) ||
+          row.team.shortName.toLowerCase().includes(query),
+      )
+    : table.table;
+
+  return (
+    <div className="table-wrap">
+      <table className="standings">
+        <caption className="sr-only">{table.name} league table</caption>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Team</th>
+            <th scope="col" title="Played">
+              P
+            </th>
+            <th scope="col" title="Won">
+              W
+            </th>
+            <th scope="col" title="Drawn">
+              D
+            </th>
+            <th scope="col" title="Lost">
+              L
+            </th>
+            <th scope="col" title="Goals for">
+              GF
+            </th>
+            <th scope="col" title="Goals against">
+              GA
+            </th>
+            <th scope="col" title="Goal difference">
+              GD
+            </th>
+            <th scope="col">Pts</th>
+            <th scope="col">Form</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={11} className="muted table-empty">
+                No club matches “{clubFilter}”.
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => {
+              const displayForm =
+                row.form.length > 0
+                  ? row.form
+                  : deriveTeamForm(
+                      row.team.name,
+                      row.team.shortName,
+                      feedMatches,
+                      table.competition,
+                    );
+
+              return (
+                <tr
+                  key={row.team.name}
+                  className={`standing${rowZoneClass(table.competition, row.position)}`}
+                >
+                  <td className="num">{row.position}</td>
+                  <td>
+                    <Link
+                      className="standing-team standing-team--link"
+                      to={`/?competition=${table.competition}&team=${encodeURIComponent(row.team.shortName)}`}
+                      title={`View ${row.team.shortName} matches`}
+                    >
+                      <Crest team={row.team} />
+                      <span>{row.team.shortName}</span>
+                    </Link>
+                  </td>
+                  <td className="num">{row.played}</td>
+                  <td className="num">{row.won}</td>
+                  <td className="num">{row.drawn}</td>
+                  <td className="num">{row.lost}</td>
+                  <td className="num">{row.goalsFor}</td>
+                  <td className="num">{row.goalsAgainst}</td>
+                  <td className="num">
+                    {row.goalDifference > 0 ? `+${row.goalDifference}` : row.goalDifference}
+                  </td>
+                  <td className="num standing-pts">{row.points}</td>
+                  <td>
+                    <FormBadges form={displayForm} />
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function TablePage() {
+  useDocumentTitle("Eddysports — Table");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialParam = searchParams.get("competition")?.toUpperCase() ?? "";
+
+  const [competition, setCompetition] = useState<CompetitionCode>(
+    isCompetitionCode(initialParam) ? initialParam : "PL",
+  );
+  const [payload, setPayload] = useState<StandingsPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [clubFilter, setClubFilter] = useState("");
+
+  const { payload: feedPayload } = useFeed();
+
+  useEffect(() => {
+    const param = searchParams.get("competition")?.toUpperCase() ?? "";
+    if (isCompetitionCode(param) && param !== competition) {
+      setCompetition(param);
+    }
+  }, [searchParams, competition]);
+
+  const reload = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    fetchStandings(competition, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setPayload(next);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [competition, refreshTick]);
+
+  useEffect(() => {
+    const timer = setInterval(reload, POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [reload]);
+
+  const selectCompetition = (code: CompetitionCode) => {
+    setCompetition(code);
+    setClubFilter("");
+    setSearchParams({ competition: code });
+  };
+
+  const currentComp = useMemo(
+    () => COMPETITIONS.find((c) => c.code === competition) ?? COMPETITIONS[0],
+    [competition],
+  );
+  const activeTable = payload?.tables.find((t) => t.competition === competition) ?? null;
+
+  return (
+    <div className="container page">
+      <header className="page-hero">
+        <p className="eyebrow">League table</p>
+        <h1>Table</h1>
+        <p className="lede">
+          Points, goals and recent form for every club in the six competitions Eddysports covers.
+        </p>
+      </header>
+
+      <div className="tabs table-tabs" role="group" aria-label="Choose a competition">
+        {COMPETITIONS.map((comp) => (
+          <button
+            key={comp.code}
+            type="button"
+            className={`tab${comp.code === competition ? " is-active" : ""}`}
+            aria-pressed={comp.code === competition}
+            onClick={() => selectCompetition(comp.code)}
+          >
+            {comp.shortName}
+          </button>
+        ))}
+      </div>
+
+      {payload?.state === "unavailable" ? (
+        <div className="notice notice--error" role="alert">
+          <div>
+            <strong>Standings are unavailable right now.</strong>
+            <p>
+              {payload.error ?? "The Eddysports API could not be reached."} No sample tables are
+              shown in place of real ones.
+            </p>
+          </div>
+          <button type="button" className="btn" onClick={reload} disabled={loading}>
+            {loading ? "Trying…" : "Try again"}
+          </button>
+        </div>
+      ) : payload ? (
+        <div className={`notice notice--${payload.state}`}>
+          <p>{payload.message}</p>
+          <button type="button" className="btn btn--ghost" onClick={reload} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+      ) : (
+        <div className="notice notice--loading" role="status">
+          <p>Loading the league table…</p>
+        </div>
+      )}
+
+      {loading && !activeTable ? (
+        <SkeletonList rows={10} />
+      ) : activeTable ? (
+        <>
+          <div className="table-header-row">
+            <h2 className="table-title">{currentComp.name}</h2>
+            <div className="search-box search-box--compact">
+              <label className="sr-only" htmlFor="club-filter">
+                Filter clubs
+              </label>
+              <input
+                id="club-filter"
+                type="search"
+                className="search-input"
+                placeholder="Filter clubs…"
+                value={clubFilter}
+                onChange={(e) => setClubFilter(e.target.value)}
+              />
+              {clubFilter && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="Clear club filter"
+                  onClick={() => setClubFilter("")}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
+          <StandingsTable
+            table={activeTable}
+            feedMatches={feedPayload?.matches ?? []}
+            clubFilter={clubFilter}
+          />
+
+          <div className="table-legend">
+            <p className="muted table-note">{currentComp.tableNote}</p>
+            <div className="legend-keys" aria-hidden="true">
+              <span className="legend-key legend-key--ucl">
+                {currentComp.code === "CL" ? "Round of 16" : "Champions League"}
+              </span>
+              {currentComp.playoffRange && (
+                <span className="legend-key legend-key--playoff">Play-off</span>
+              )}
+              <span className="legend-key legend-key--rel">
+                {currentComp.code === "CL" ? "Eliminated" : "Relegation"}
+              </span>
+            </div>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,44 @@
+import { Hono } from "hono";
+import { trimTrailingSlash } from "hono/trailing-slash";
+import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
+import { createFeed } from "./feed";
+import { createStandings } from "./standings";
+
+const feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
+const standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
+
+function parseTzOffset(raw: string | undefined): number {
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
+}
+
+const api = new Hono()
+  .get("/health", (c) => c.json({ ok: true, mode: feed.mode() }))
+  .get("/matches", async (c) => {
+    const { payload, status, cacheControl } = await feed.getMatches(parseTzOffset(c.req.query("tz")));
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/matches/:id", async (c) => {
+    const matchId = Number(c.req.param("id"));
+    if (!Number.isInteger(matchId) || matchId <= 0) {
+      return c.json({ error: "Invalid match id" }, 400);
+    }
+    const { payload, status, cacheControl } = await feed.getMatchDetail(matchId);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/standings", async (c) => {
+    const rawComp = c.req.query("competition");
+    const codes = rawComp ? [rawComp.toUpperCase()] : COMPETITION_CODES;
+
+    if (!codes.every(isCompetitionCode)) {
+      return c.json({ error: "Unknown competition" }, 400);
+    }
+
+    const { payload, status, cacheControl } = await standings.getStandings(codes);
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  });
+
+export const app = new Hono();
+app.use("*", trimTrailingSlash());
+app.route("/api", api);
+app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

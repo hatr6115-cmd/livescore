@@ -1,0 +1,404 @@
+import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
+import { addDaysKey, dateKeyAtOffset } from "../shared/dates";
+import type {
+  MatchBooking,
+  MatchDetail,
+  MatchDetailPayload,
+  MatchesPayload,
+  MatchGoal,
+  MatchItem,
+  MatchStatus,
+} from "../shared/types";
+import { buildDemoMatches } from "./demo";
+import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizers";
+
+const MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
+
+export const CACHE_TTL_MS = 30_000;
+export const WINDOW_PAST_DAYS = 2;
+export const WINDOW_FUTURE_DAYS = 4;
+
+const UPSTREAM_PAST_DAYS = 3;
+const UPSTREAM_FUTURE_DAYS = 5;
+
+const VALID_STATUSES = new Set<MatchStatus>([
+  "SCHEDULED",
+  "TIMED",
+  "IN_PLAY",
+  "PAUSED",
+  "FINISHED",
+  "POSTPONED",
+  "SUSPENDED",
+  "CANCELLED",
+  "AWARDED",
+]);
+
+interface RawMatch {
+  id?: unknown;
+  utcDate?: unknown;
+  status?: unknown;
+  minute?: unknown;
+  matchday?: unknown;
+  stage?: string | null;
+  group?: string | null;
+  venue?: string | null;
+  attendance?: unknown;
+  competition?: { code?: string };
+  homeTeam?: RawFootballDataTeam;
+  awayTeam?: RawFootballDataTeam;
+  score?: {
+    fullTime?: { home?: unknown; away?: unknown };
+    halfTime?: { home?: unknown; away?: unknown } | null;
+  };
+  referees?: Array<{ name?: string | null; type?: string | null }>;
+  goals?: Array<{
+    minute?: unknown;
+    injuryTime?: unknown;
+    type?: string | null;
+    team?: { name?: string | null; shortName?: string | null } | null;
+    scorer?: { name?: string | null } | null;
+    assist?: { name?: string | null } | null;
+  }>;
+  bookings?: Array<{
+    minute?: unknown;
+    card?: string | null;
+    team?: { name?: string | null; shortName?: string | null } | null;
+    player?: { name?: string | null } | null;
+  }>;
+}
+
+function normalizeMatch(raw: unknown): MatchItem | null {
+  const m = raw as RawMatch;
+  const code = m?.competition?.code;
+  if (
+    typeof m?.id !== "number" ||
+    typeof m.utcDate !== "string" ||
+    !code ||
+    !isCompetitionCode(code) ||
+    Number.isNaN(Date.parse(m.utcDate))
+  ) {
+    return null;
+  }
+
+  const status: MatchStatus =
+    typeof m.status === "string" && VALID_STATUSES.has(m.status as MatchStatus)
+      ? (m.status as MatchStatus)
+      : "SCHEDULED";
+  const halfTime = m.score?.halfTime;
+
+  return {
+    id: m.id,
+    competition: code,
+    utcDate: m.utcDate,
+    status,
+    minute: numOrNull(m.minute),
+    matchday: numOrNull(m.matchday),
+    stage: m.stage ?? null,
+    group: m.group ?? null,
+    venue: m.venue ?? null,
+    home: normalizeTeam(m.homeTeam),
+    away: normalizeTeam(m.awayTeam),
+    score: {
+      fullTime: {
+        home: numOrNull(m.score?.fullTime?.home),
+        away: numOrNull(m.score?.fullTime?.away),
+      },
+      halfTime: halfTime
+        ? {
+            home: numOrNull(halfTime.home),
+            away: numOrNull(halfTime.away),
+          }
+        : null,
+    },
+  };
+}
+
+function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
+  const m = raw as RawMatch;
+  const referees = Array.isArray(m?.referees)
+    ? m.referees
+        .filter((r) => typeof r?.name === "string" && r.name.trim() !== "")
+        .map((r) => r.name!.trim())
+    : [];
+
+  const goals: MatchGoal[] = Array.isArray(m?.goals)
+    ? m.goals
+        .filter((g) => typeof g?.scorer?.name === "string" && g.scorer.name.trim() !== "")
+        .map((g) => ({
+          minute: numOrNull(g.minute),
+          injuryTime: numOrNull(g.injuryTime),
+          type: g.type?.trim() || "REGULAR",
+          team: g.team?.shortName?.trim() || g.team?.name?.trim() || null,
+          scorer: g.scorer!.name!.trim(),
+          assist: g.assist?.name?.trim() || null,
+        }))
+    : [];
+
+  const bookings: MatchBooking[] = Array.isArray(m?.bookings)
+    ? m.bookings
+        .filter((b) => typeof b?.player?.name === "string" && b.player.name.trim() !== "")
+        .map((b) => ({
+          minute: numOrNull(b.minute),
+          card: b.card?.trim() || "YELLOW",
+          team: b.team?.shortName?.trim() || b.team?.name?.trim() || null,
+          player: b.player!.name!.trim(),
+        }))
+    : [];
+
+  return {
+    id: typeof m?.id === "number" ? m.id : fallbackId,
+    attendance: numOrNull(m?.attendance),
+    venue: typeof m?.venue === "string" && m.venue.trim() !== "" ? m.venue.trim() : null,
+    referees,
+    goals,
+    bookings,
+  };
+}
+
+export interface FeedDependencies {
+  token?: string;
+  now?: () => number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface FeedResponse {
+  payload: MatchesPayload;
+  status: 200 | 503;
+  cacheControl: string;
+}
+
+export interface MatchDetailResponse {
+  payload: MatchDetailPayload;
+  status: 200;
+  cacheControl: string;
+}
+
+interface CachedMatches {
+  matches: MatchItem[];
+  fetchedAt: number;
+  rangeKey: string;
+}
+
+interface CachedDetail {
+  detail: MatchDetail;
+  fetchedAt: number;
+}
+
+export function createFeed(deps: FeedDependencies = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const token = deps.token?.trim() || undefined;
+
+  let cache: CachedMatches | null = null;
+  let inFlight: Promise<CachedMatches> | null = null;
+  let upstreamCalls = 0;
+
+  const detailCache = new Map<number, CachedDetail>();
+  const detailInFlight = new Map<number, Promise<CachedDetail>>();
+
+  function buildRange(utcMs: number) {
+    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
+    const dateFrom = addDaysKey(todayUtc, -UPSTREAM_PAST_DAYS);
+    const dateTo = addDaysKey(todayUtc, UPSTREAM_FUTURE_DAYS);
+    return { dateFrom, dateTo, key: `${dateFrom}..${dateTo}` };
+  }
+
+  async function fetchUpstream(range: { dateFrom: string; dateTo: string; key: string }): Promise<CachedMatches> {
+    upstreamCalls++;
+    const url = `${MATCHES_ENDPOINT}?dateFrom=${range.dateFrom}&dateTo=${range.dateTo}&competitions=${COMPETITION_CODES.join(",")}`;
+    const res = await fetchImpl(url, {
+      headers: {
+        "X-Auth-Token": token ?? "",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Football-Data.org responded with HTTP ${res.status}`);
+    }
+
+    const body = (await res.json()) as { matches?: unknown };
+    if (!Array.isArray(body?.matches)) {
+      throw new Error("Football-Data.org returned an unexpected payload");
+    }
+
+    const entry: CachedMatches = {
+      matches: body.matches.map(normalizeMatch).filter((m): m is MatchItem => m !== null),
+      fetchedAt: now(),
+      rangeKey: range.key,
+    };
+    cache = entry;
+    return entry;
+  }
+
+  async function getMatches(tzOffsetMinutes: number): Promise<FeedResponse> {
+    const currentMs = now();
+    const today = dateKeyAtOffset(currentMs, tzOffsetMinutes);
+    const windowStart = addDaysKey(today, -WINDOW_PAST_DAYS);
+    const windowEnd = addDaysKey(today, WINDOW_FUTURE_DAYS);
+    const windowMeta = { today, windowStart, windowEnd };
+
+    if (!token) {
+      return {
+        payload: {
+          state: "demo",
+          matches: buildDemoMatches({ nowMs: currentMs, tz: tzOffsetMinutes, ...windowMeta }),
+          ...windowMeta,
+          fetchedAt: null,
+          message: "Sample fixtures — no live scores are connected.",
+        },
+        status: 200,
+        cacheControl: "public, s-maxage=60",
+      };
+    }
+
+    const range = buildRange(currentMs);
+    const liveCacheControl = "public, s-maxage=30";
+    const liveMessage = "Live scores from Football-Data.org.";
+
+    const respond = (
+      entry: CachedMatches,
+      state: "live" | "cached",
+      message: string,
+      cacheControl: string,
+      error?: string,
+    ): FeedResponse => ({
+      payload: {
+        state,
+        matches: entry.matches,
+        ...windowMeta,
+        fetchedAt: new Date(entry.fetchedAt).toISOString(),
+        message,
+        ...(error ? { error } : {}),
+      },
+      status: 200,
+      cacheControl,
+    });
+
+    if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < CACHE_TTL_MS) {
+      return respond(cache, "live", liveMessage, liveCacheControl);
+    }
+
+    try {
+      const entry = await (inFlight ??= fetchUpstream(range).finally(() => {
+        inFlight = null;
+      }));
+      return respond(entry, "live", liveMessage, liveCacheControl);
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
+      if (cache && cache.rangeKey === range.key) {
+        return respond(
+          cache,
+          "cached",
+          "The upstream feed is unavailable — showing the last successful update.",
+          liveCacheControl,
+          errorMessage,
+        );
+      }
+
+      return {
+        payload: {
+          state: "unavailable",
+          matches: [],
+          ...windowMeta,
+          fetchedAt: null,
+          message: "Scores are unavailable right now.",
+          error: errorMessage,
+        },
+        status: 503,
+        cacheControl: "no-store",
+      };
+    }
+  }
+
+  async function fetchMatchDetailUpstream(matchId: number): Promise<CachedDetail> {
+    const res = await fetchImpl(`${MATCHES_ENDPOINT}/${matchId}`, {
+      headers: {
+        "X-Auth-Token": token ?? "",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Football-Data.org responded with HTTP ${res.status}`);
+    }
+
+    const body = await res.json();
+    const entry: CachedDetail = {
+      detail: normalizeMatchDetail(body, matchId),
+      fetchedAt: now(),
+    };
+    detailCache.set(matchId, entry);
+    return entry;
+  }
+
+  async function getMatchDetail(matchId: number): Promise<MatchDetailResponse> {
+    if (!token) {
+      return {
+        payload: { state: "demo", detail: null, fetchedAt: null },
+        status: 200,
+        cacheControl: "public, s-maxage=60",
+      };
+    }
+
+    const currentMs = now();
+    const cached = detailCache.get(matchId);
+    if (cached && currentMs - cached.fetchedAt < CACHE_TTL_MS) {
+      return {
+        payload: {
+          state: "live",
+          detail: cached.detail,
+          fetchedAt: new Date(cached.fetchedAt).toISOString(),
+        },
+        status: 200,
+        cacheControl: "public, s-maxage=30",
+      };
+    }
+
+    try {
+      let pending = detailInFlight.get(matchId);
+      if (!pending) {
+        pending = fetchMatchDetailUpstream(matchId).finally(() => {
+          detailInFlight.delete(matchId);
+        });
+        detailInFlight.set(matchId, pending);
+      }
+      const entry = await pending;
+      return {
+        payload: {
+          state: "live",
+          detail: entry.detail,
+          fetchedAt: new Date(entry.fetchedAt).toISOString(),
+        },
+        status: 200,
+        cacheControl: "public, s-maxage=30",
+      };
+    } catch {
+      if (cached) {
+        return {
+          payload: {
+            state: "live",
+            detail: cached.detail,
+            fetchedAt: new Date(cached.fetchedAt).toISOString(),
+          },
+          status: 200,
+          cacheControl: "public, s-maxage=30",
+        };
+      }
+      return {
+        payload: { state: "basic", detail: null, fetchedAt: null },
+        status: 200,
+        cacheControl: "no-store",
+      };
+    }
+  }
+
+  return {
+    getMatches,
+    getMatchDetail,
+    mode: () => (token ? "live" : "demo") as "live" | "demo",
+    stats: () => ({ upstreamCalls, cached: cache !== null }),
+  };
+}

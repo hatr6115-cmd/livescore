@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-server/
+public/hero.jpg
+.env
+.env.local
+.env.*.local
+.vercel/
+_api/
+*.log

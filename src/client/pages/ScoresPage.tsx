@@ -1,0 +1,710 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  COMPETITIONS,
+  COMPETITION_BY_CODE,
+  isCompetitionCode,
+} from "../../shared/competitions";
+import { addDaysKey } from "../../shared/dates";
+import {
+  type CompetitionCode,
+  isFinished,
+  isLive,
+  isUpcoming,
+  type MatchDetailPayload,
+  type MatchesPayload,
+  type MatchItem,
+  type StatusFilter,
+} from "../../shared/types";
+import { fetchMatchDetail } from "../api";
+import { useFeed } from "../App";
+import { Crest, MatchRow, Modal, SkeletonList, useDocumentTitle } from "../components";
+import { usePinnedMatches } from "../favorites";
+import {
+  dayParts,
+  formatDateTime,
+  formatLongDate,
+  hasScore,
+  localDateKey,
+  scoreText,
+  stageLabel,
+  statusLabel,
+  statusText,
+  timeZoneName,
+} from "../format";
+
+const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
+  { id: "ALL", label: "All" },
+  { id: "LIVE", label: "Live" },
+  { id: "UPCOMING", label: "Upcoming" },
+  { id: "FINISHED", label: "Finished" },
+];
+
+function matchesStatus(match: MatchItem, filter: StatusFilter): boolean {
+  switch (filter) {
+    case "ALL":
+      return true;
+    case "LIVE":
+      return isLive(match.status);
+    case "UPCOMING":
+      return isUpcoming(match.status);
+    case "FINISHED":
+      return isFinished(match.status);
+  }
+}
+
+function DateStrip({
+  days,
+  value,
+  today,
+  onChange,
+}: {
+  days: string[];
+  value: string;
+  today: string;
+  onChange: (day: string) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const currentIndex = days.indexOf(value);
+
+  const step = (delta: number) => {
+    const target = Math.min(days.length - 1, Math.max(0, currentIndex + delta));
+    onChange(days[target]);
+  };
+
+  useEffect(() => {
+    const container = listRef.current;
+    const active = container?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (container && active) {
+      container.scrollTo({
+        left: active.offsetLeft - (container.clientWidth - active.clientWidth) / 2,
+        behavior: "smooth",
+      });
+    }
+  }, [value]);
+
+  return (
+    <div className="date-strip">
+      <button
+        type="button"
+        className="icon-btn"
+        onClick={() => step(-1)}
+        disabled={currentIndex <= 0}
+        aria-label="Previous day"
+      >
+        ‹
+      </button>
+      <div className="date-strip__days" role="group" aria-label="Match dates" ref={listRef}>
+        {days.map((day) => {
+          const parts = dayParts(day);
+          const active = day === value;
+          return (
+            <button
+              key={day}
+              type="button"
+              className={`day${active ? " is-active" : ""}`}
+              aria-pressed={active}
+              onClick={() => onChange(day)}
+            >
+              <span className="day__wd">{day === today ? "Today" : parts.weekday}</span>
+              <span className="day__num">{parts.day}</span>
+              <span className="day__mo">{parts.month}</span>
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        className="icon-btn"
+        onClick={() => step(1)}
+        disabled={currentIndex >= days.length - 1}
+        aria-label="Next day"
+      >
+        ›
+      </button>
+    </div>
+  );
+}
+
+function FeedNotice({
+  payload,
+  loading,
+  onReload,
+}: {
+  payload: MatchesPayload | null;
+  loading: boolean;
+  onReload: () => void;
+}) {
+  if (!payload) {
+    return loading ? (
+      <div className="notice notice--loading" role="status">
+        <p>Loading the match feed…</p>
+      </div>
+    ) : null;
+  }
+
+  if (payload.state === "unavailable") {
+    return (
+      <div className="notice notice--error" role="alert">
+        <div>
+          <strong>Scores are unavailable right now.</strong>
+          <p>
+            {payload.error ?? "The match feed could not be reached."} No sample scores are shown
+            in place of real ones.
+          </p>
+        </div>
+        <button type="button" className="btn" onClick={onReload} disabled={loading}>
+          {loading ? "Trying…" : "Try again"}
+        </button>
+      </div>
+    );
+  }
+
+  const text =
+    payload.state === "demo"
+      ? "Demo mode: these are sample fixtures, not real results. Add a Football-Data.org token on the server to show real scores."
+      : payload.state === "live"
+        ? "Live fixtures and scores from Football-Data.org, refreshed every 30 seconds — a goal appears here within half a minute of it being scored."
+        : `The upstream feed is unavailable. Showing the last successful update${
+            payload.fetchedAt ? ` from ${formatDateTime(payload.fetchedAt)}` : ""
+          }.`;
+
+  return (
+    <div className={`notice notice--${payload.state}`}>
+      <p>{text}</p>
+      <button type="button" className="btn btn--ghost" onClick={onReload} disabled={loading}>
+        {loading ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+  );
+}
+
+function FeaturedMatch({
+  match,
+  demo,
+  onOpen,
+}: {
+  match: MatchItem;
+  demo: boolean;
+  onOpen: (match: MatchItem) => void;
+}) {
+  const live = isLive(match.status);
+  const scored = hasScore(match);
+  const label = `Featured match: ${match.home.name} ${scored ? scoreText(match) : "versus"} ${match.away.name}, ${statusText(match)}`;
+
+  return (
+    <button
+      type="button"
+      className={`featured${live ? " featured--live" : ""}`}
+      onClick={() => onOpen(match)}
+      aria-label={label}
+    >
+      <span className="featured__top">
+        <span className="tag tag--amber">Featured</span>
+        {demo && <span className="tag">Sample match</span>}
+        {live && <span className="tag tag--live">Live</span>}
+      </span>
+      <span className="featured__comp">{COMPETITION_BY_CODE[match.competition]?.name}</span>
+      <span className="featured__teams">
+        <span className="featured__team">
+          <Crest team={match.home} />
+          <span>{match.home.name}</span>
+        </span>
+        <span className="featured__team">
+          <Crest team={match.away} />
+          <span>{match.away.name}</span>
+        </span>
+        <span className="featured__score">{scoreText(match)}</span>
+      </span>
+      <span className="featured__meta">
+        {statusLabel(match)} · {formatDateTime(match.utcDate)}
+      </span>
+    </button>
+  );
+}
+
+function sourceLabel(state: MatchesPayload["state"], fetchedAt: string | null): string {
+  if (state === "demo") return "Demo data (sample fixtures)";
+  const updated = fetchedAt ? ` · updated ${formatDateTime(fetchedAt)}` : "";
+  return state === "cached" ? `Football-Data.org · cached${updated}` : `Football-Data.org · live${updated}`;
+}
+
+function MatchDetailModal({
+  match,
+  payload,
+  pinned,
+  onTogglePin,
+  onClose,
+}: {
+  match: MatchItem;
+  payload: MatchesPayload;
+  pinned: boolean;
+  onTogglePin: (matchId: number) => void;
+  onClose: () => void;
+}) {
+  const comp = COMPETITION_BY_CODE[match.competition];
+  const scored = hasScore(match);
+  const live = isLive(match.status);
+  const halfTime = match.score.halfTime;
+
+  const [extra, setExtra] = useState<MatchDetailPayload | null>(null);
+  const [loadingExtra, setLoadingExtra] = useState(false);
+
+  useEffect(() => {
+    if (payload.state === "demo") {
+      setExtra(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingExtra(true);
+    fetchMatchDetail(match.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setExtra(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingExtra(false);
+      });
+
+    return () => controller.abort();
+  }, [match.id, payload.state]);
+
+  const detail = extra?.detail ?? null;
+  const venue = detail?.venue ?? match.venue;
+
+  return (
+    <Modal title={comp ? `${comp.name} · ${comp.area}` : "Match"} onClose={onClose}>
+      <div className="detail">
+        <div className="detail__top">
+          <p className="detail__tags">
+            {payload.state === "demo" && <span className="tag tag--amber">Sample match</span>}
+            <span className={`tag${live ? " tag--live" : ""}`}>{statusLabel(match)}</span>
+            {match.matchday !== null && <span className="tag">Matchday {match.matchday}</span>}
+            {match.group && <span className="tag">{match.group}</span>}
+          </p>
+          <button
+            type="button"
+            className={`btn btn--ghost btn--sm${pinned ? " is-pinned-btn" : ""}`}
+            aria-pressed={pinned}
+            onClick={() => onTogglePin(match.id)}
+          >
+            {pinned ? "★ Pinned" : "☆ Pin"}
+          </button>
+        </div>
+
+        <div className="detail__teams">
+          <div className="detail__team">
+            <Crest team={match.home} />
+            <span>{match.home.name}</span>
+          </div>
+          <div className="detail__score">{scoreText(match)}</div>
+          <div className="detail__team">
+            <Crest team={match.away} />
+            <span>{match.away.name}</span>
+          </div>
+        </div>
+
+        {detail && detail.goals.length > 0 && (
+          <div className="detail__section">
+            <h3>Goals</h3>
+            <ul className="timeline">
+              {detail.goals.map((goal, idx) => (
+                <li key={`${goal.minute}-${goal.scorer}-${idx}`}>
+                  <span className="timeline__min">
+                    {goal.minute !== null
+                      ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
+                      : "•"}
+                  </span>
+                  <span>
+                    <strong>{goal.scorer}</strong>
+                    {goal.type === "PENALTY" && " (pen)"}
+                    {goal.type === "OWN" && " (OG)"}
+                    {goal.assist ? ` · ast. ${goal.assist}` : ""}
+                  </span>
+                  {goal.team && <span className="muted timeline__team">{goal.team}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {detail && detail.bookings.length > 0 && (
+          <div className="detail__section">
+            <h3>Cards</h3>
+            <ul className="timeline">
+              {detail.bookings.map((card, idx) => (
+                <li key={`${card.minute}-${card.player}-${idx}`}>
+                  <span className="timeline__min">
+                    {card.minute !== null ? `${card.minute}'` : "•"}
+                  </span>
+                  <span>
+                    <span className={`card-dot card-dot--${card.card.toLowerCase()}`} aria-hidden="true" />
+                    {card.player}
+                  </span>
+                  {card.team && <span className="muted timeline__team">{card.team}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <dl className="detail__facts">
+          <div>
+            <dt>Kick-off</dt>
+            <dd>
+              {formatDateTime(match.utcDate)}{" "}
+              <span className="muted">({timeZoneName()})</span>
+            </dd>
+          </div>
+          {venue && (
+            <div>
+              <dt>Venue</dt>
+              <dd>{venue}</dd>
+            </div>
+          )}
+          {detail?.attendance !== null && detail?.attendance !== undefined && (
+            <div>
+              <dt>Attendance</dt>
+              <dd>{detail.attendance.toLocaleString()}</dd>
+            </div>
+          )}
+          {detail && detail.referees.length > 0 && (
+            <div>
+              <dt>Officials</dt>
+              <dd>{detail.referees.join(", ")}</dd>
+            </div>
+          )}
+          {match.stage && (
+            <div>
+              <dt>Stage</dt>
+              <dd>{stageLabel(match.stage)}</dd>
+            </div>
+          )}
+          {scored && halfTime && (
+            <div>
+              <dt>Half-time</dt>
+              <dd>
+                {halfTime.home} – {halfTime.away}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>Source</dt>
+            <dd>
+              {sourceLabel(payload.state, payload.fetchedAt)}
+              {loadingExtra ? " · loading events…" : ""}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="detail__actions">
+          <Link className="btn btn--ghost" to={`/table?competition=${match.competition}`} onClick={onClose}>
+            View {comp?.shortName ?? match.competition} table
+          </Link>
+        </div>
+
+        {payload.state === "demo" && (
+          <p className="detail__note">
+            This is sample data generated for the demo. It is not a real fixture or result.
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+export function ScoresPage() {
+  useDocumentTitle("Eddysports — Scores");
+  const { payload, loading, reload } = useFeed();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const initialComp = searchParams.get("competition")?.toUpperCase() ?? "";
+  const initialTeam = searchParams.get("team") ?? "";
+
+  const [competition, setCompetition] = useState<"ALL" | CompetitionCode>(
+    isCompetitionCode(initialComp) ? initialComp : "ALL",
+  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [query, setQuery] = useState(initialTeam);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
+
+  const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
+
+  useEffect(() => {
+    const compParam = searchParams.get("competition")?.toUpperCase() ?? "";
+    const teamParam = searchParams.get("team") ?? "";
+    if (isCompetitionCode(compParam)) {
+      setCompetition(compParam);
+    }
+    if (teamParam) {
+      setQuery(teamParam);
+    }
+  }, [searchParams]);
+
+  const today = payload?.today ?? localDateKey(Date.now());
+  const days = useMemo(
+    () => Array.from({ length: 7 }, (_, idx) => addDaysKey(today, idx - 2)),
+    [today],
+  );
+  const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : today;
+
+  const dayMatches = useMemo(() => {
+    const all = payload?.matches ?? [];
+    if (query.trim() !== "" || pinnedOnly) {
+      // When searching or viewing pinned matches, show matches on the selected day
+      // unless user explicitly searches across the loaded window? Keep day-consistent or search across day!
+      // Keeping dayMatches preserves tab counts & date strip intuition.
+      return all.filter((m) => localDateKey(Date.parse(m.utcDate)) === activeDay);
+    }
+    return all.filter((m) => localDateKey(Date.parse(m.utcDate)) === activeDay);
+  }, [payload, activeDay, query, pinnedOnly]);
+
+  const compFiltered = useMemo(
+    () =>
+      competition === "ALL"
+        ? dayMatches
+        : dayMatches.filter((m) => m.competition === competition),
+    [dayMatches, competition],
+  );
+
+  const searchAndPinFiltered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return compFiltered.filter((m) => {
+      if (pinnedOnly && !isPinned(m.id)) return false;
+      if (!q) return true;
+      const compName = COMPETITION_BY_CODE[m.competition]?.name.toLowerCase() ?? "";
+      return (
+        m.home.name.toLowerCase().includes(q) ||
+        m.home.shortName.toLowerCase().includes(q) ||
+        m.away.name.toLowerCase().includes(q) ||
+        m.away.shortName.toLowerCase().includes(q) ||
+        compName.includes(q)
+      );
+    });
+  }, [compFiltered, query, pinnedOnly, isPinned]);
+
+  const visibleMatches = useMemo(
+    () => searchAndPinFiltered.filter((m) => matchesStatus(m, statusFilter)),
+    [searchAndPinFiltered, statusFilter],
+  );
+
+  const grouped = useMemo(
+    () =>
+      COMPETITIONS.map((comp) => ({
+        comp,
+        matches: visibleMatches.filter((m) => m.competition === comp.code),
+      })).filter((g) => g.matches.length > 0),
+    [visibleMatches],
+  );
+
+  const counts = useMemo(
+    () => ({
+      ALL: searchAndPinFiltered.length,
+      LIVE: searchAndPinFiltered.filter((m) => isLive(m.status)).length,
+      UPCOMING: searchAndPinFiltered.filter((m) => isUpcoming(m.status)).length,
+      FINISHED: searchAndPinFiltered.filter((m) => isFinished(m.status)).length,
+    }),
+    [searchAndPinFiltered],
+  );
+
+  const pinnedCountOnDay = useMemo(
+    () => compFiltered.filter((m) => isPinned(m.id)).length,
+    [compFiltered, isPinned],
+  );
+
+  const featured = useMemo(() => {
+    const sorted = [...compFiltered].sort(
+      (a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate),
+    );
+    return sorted.find((m) => isLive(m.status)) ?? sorted[0] ?? null;
+  }, [compFiltered]);
+
+  const isInitialLoading = !payload && loading;
+  const isUnavailable = payload?.state === "unavailable";
+  const hasFilters =
+    competition !== "ALL" ||
+    statusFilter !== "ALL" ||
+    activeDay !== today ||
+    query.trim() !== "" ||
+    pinnedOnly;
+
+  const resetFilters = () => {
+    setCompetition("ALL");
+    setStatusFilter("ALL");
+    setSelectedDay(today);
+    setQuery("");
+    setPinnedOnly(false);
+    setSearchParams({});
+  };
+
+  return (
+    <>
+      <section className="hero">
+        <div className="hero__bg" aria-hidden="true" />
+        <div className="hero__content">
+          <div className="hero__copy">
+            <p className="eyebrow">Six competitions · one matchday view</p>
+            <h1>Every kickoff, one Eddysports.</h1>
+            <p className="lede">
+              Scores, fixtures and official highlights from the Premier League, Champions
+              League, LaLiga, Serie A, Bundesliga and Ligue 1.
+            </p>
+          </div>
+          {featured && (
+            <FeaturedMatch
+              match={featured}
+              demo={payload?.state === "demo"}
+              onOpen={setActiveMatch}
+            />
+          )}
+        </div>
+      </section>
+
+      <div className="container">
+        <FeedNotice payload={payload} loading={loading} onReload={reload} />
+
+        {!isUnavailable && (
+          <>
+            <section className="controls" aria-label="Match filters">
+              <div className="toolbar">
+                <div className="search-box">
+                  <label className="sr-only" htmlFor="match-search">
+                    Search team or league
+                  </label>
+                  <input
+                    id="match-search"
+                    type="search"
+                    className="search-input"
+                    placeholder="Search team or competition…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      aria-label="Clear search"
+                      onClick={() => setQuery("")}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={`chip chip--pin${pinnedOnly ? " is-active" : ""}`}
+                  aria-pressed={pinnedOnly}
+                  onClick={() => setPinnedOnly((v) => !v)}
+                >
+                  ★ Pinned ({pinnedCountOnDay}
+                  {pinnedIds.length > pinnedCountOnDay ? `/${pinnedIds.length}` : ""})
+                </button>
+              </div>
+
+              <div className="chips" role="group" aria-label="Filter by competition">
+                <button
+                  type="button"
+                  className={`chip${competition === "ALL" ? " is-active" : ""}`}
+                  aria-pressed={competition === "ALL"}
+                  onClick={() => setCompetition("ALL")}
+                >
+                  All leagues
+                </button>
+                {COMPETITIONS.map((comp) => (
+                  <button
+                    key={comp.code}
+                    type="button"
+                    className={`chip${competition === comp.code ? " is-active" : ""}`}
+                    aria-pressed={competition === comp.code}
+                    onClick={() => setCompetition(comp.code)}
+                  >
+                    {comp.shortName}
+                  </button>
+                ))}
+              </div>
+
+              <DateStrip
+                days={days}
+                value={activeDay}
+                today={today}
+                onChange={setSelectedDay}
+              />
+
+              <div className="tabs" role="group" aria-label="Filter by status">
+                {STATUS_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`tab${statusFilter === tab.id ? " is-active" : ""}`}
+                    aria-pressed={statusFilter === tab.id}
+                    onClick={() => setStatusFilter(tab.id)}
+                  >
+                    {tab.label}
+                    <span className="tab__count">{counts[tab.id]}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="matches" aria-busy={isInitialLoading}>
+              <h2 className="section-title">
+                {formatLongDate(activeDay)}
+                {activeDay === today ? " · Today" : ""}
+              </h2>
+              <p className="matches__count" role="status">
+                {isInitialLoading
+                  ? "Loading matches…"
+                  : `${visibleMatches.length} ${visibleMatches.length === 1 ? "match" : "matches"}`}
+              </p>
+
+              {isInitialLoading ? (
+                <SkeletonList />
+              ) : grouped.length > 0 ? (
+                grouped.map(({ comp, matches }) => (
+                  <section key={comp.code} className="group" aria-label={comp.name}>
+                    <header className="group__head">
+                      <h3>{comp.name}</h3>
+                      <span className="muted">{comp.area}</span>
+                      <span className="tag">{comp.code}</span>
+                    </header>
+                    {matches.map((match) => (
+                      <MatchRow
+                        key={match.id}
+                        match={match}
+                        onOpen={setActiveMatch}
+                        pinned={isPinned(match.id)}
+                        onTogglePin={togglePin}
+                      />
+                    ))}
+                  </section>
+                ))
+              ) : (
+                <div className="empty">
+                  <h3>No matches to show</h3>
+                  <p>Nothing matches these filters on {formatLongDate(activeDay)}.</p>
+                  {hasFilters && (
+                    <button type="button" className="btn btn--ghost" onClick={resetFilters}>
+                      Reset filters
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      {activeMatch && payload && (
+        <MatchDetailModal
+          match={activeMatch}
+          payload={payload}
+          pinned={isPinned(activeMatch.id)}
+          onTogglePin={togglePin}
+          onClose={() => setActiveMatch(null)}
+        />
+      )}
+    </>
+  );
+}

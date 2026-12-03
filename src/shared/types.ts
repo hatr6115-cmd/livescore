@@ -1,0 +1,132 @@
+export type CompetitionCode = "PL" | "CL" | "PD" | "SA" | "BL1" | "FL1";
+
+export type MatchStatus =
+  | "SCHEDULED"
+  | "TIMED"
+  | "IN_PLAY"
+  | "PAUSED"
+  | "FINISHED"
+  | "POSTPONED"
+  | "SUSPENDED"
+  | "CANCELLED"
+  | "AWARDED";
+
+export type FeedState = "demo" | "live" | "cached" | "unavailable";
+
+export type StatusFilter = "ALL" | "LIVE" | "UPCOMING" | "FINISHED";
+
+export interface TeamInfo {
+  name: string;
+  shortName: string;
+  initials: string;
+  crest: string | null;
+}
+
+export interface ScorePair {
+  home: number | null;
+  away: number | null;
+}
+
+export interface MatchScore {
+  fullTime: ScorePair;
+  halfTime: ScorePair | null;
+}
+
+export interface MatchItem {
+  id: number;
+  competition: CompetitionCode;
+  utcDate: string;
+  status: MatchStatus;
+  minute: number | null;
+  matchday: number | null;
+  stage: string | null;
+  group: string | null;
+  venue: string | null;
+  home: TeamInfo;
+  away: TeamInfo;
+  score: MatchScore;
+}
+
+export interface MatchGoal {
+  minute: number | null;
+  injuryTime: number | null;
+  type: string;
+  team: string | null;
+  scorer: string;
+  assist: string | null;
+}
+
+export interface MatchBooking {
+  minute: number | null;
+  card: string;
+  team: string | null;
+  player: string;
+}
+
+export interface MatchDetail {
+  id: number;
+  attendance: number | null;
+  venue: string | null;
+  referees: string[];
+  goals: MatchGoal[];
+  bookings: MatchBooking[];
+}
+
+export interface MatchesPayload {
+  state: FeedState;
+  matches: MatchItem[];
+  today: string;
+  windowStart: string;
+  windowEnd: string;
+  fetchedAt: string | null;
+  message: string;
+  error?: string;
+}
+
+export interface MatchDetailPayload {
+  state: "live" | "demo" | "basic";
+  detail: MatchDetail | null;
+  fetchedAt: string | null;
+}
+
+export type FormResult = "W" | "D" | "L";
+
+export interface StandingRow {
+  position: number;
+  team: TeamInfo;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  points: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  form: FormResult[];
+}
+
+export interface CompetitionTable {
+  competition: CompetitionCode;
+  name: string;
+  table: StandingRow[];
+}
+
+export interface StandingsPayload {
+  state: FeedState;
+  tables: CompetitionTable[];
+  fetchedAt: string | null;
+  message: string;
+  error?: string;
+}
+
+export function isLive(status: MatchStatus): boolean {
+  return status === "IN_PLAY" || status === "PAUSED";
+}
+
+export function isFinished(status: MatchStatus): boolean {
+  return status === "FINISHED" || status === "AWARDED";
+}
+
+export function isUpcoming(status: MatchStatus): boolean {
+  return status === "SCHEDULED" || status === "TIMED";
+}
