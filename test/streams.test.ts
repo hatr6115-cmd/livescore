@@ -56,25 +56,26 @@ test("normalizes RapidAPI match and prioritizes direct HLS servers", () => {
   assert.equal(match.servers[2].name, "FLV");
 });
 
-test("returns unconfigured without API key and caches when key is provided", async () => {
+test("uses single RapidAPI call, derives leagues, caches with CDN headers, and backs off on 429", async () => {
   const unconfigured = createStreams();
   const res = await unconfigured.getStreams();
   assert.equal(res.status, 200);
   assert.equal(res.payload.state, "unconfigured");
 
   let calls = 0;
+  let should429 = false;
+  let clock = Date.UTC(2026, 11, 3, 15, 0, 0);
+
   const live = createStreams({
     apiKey: "test-key",
-    now: () => Date.UTC(2026, 11, 3, 15, 0, 0),
-    fetchImpl: async (url) => {
+    now: () => clock,
+    fetchImpl: async () => {
       calls++;
-      if (String(url).includes("/leagues")) {
-        return new Response(
-          JSON.stringify({
-            leagues: [{ name: "Premier League", logo: null, matches: 10, live: 1, upcoming: 9 }],
-          }),
-          { status: 200 },
-        );
+      if (should429) {
+        return new Response("Too Many Requests", {
+          status: 429,
+          headers: { "x-ratelimit-requests-reset": "3600" },
+        });
       }
       return new Response(
         JSON.stringify({
@@ -99,9 +100,24 @@ test("returns unconfigured without API key and caches when key is provided", asy
   assert.equal(first.payload.state, "live");
   assert.equal(first.payload.matches.length, 1);
   assert.equal(first.payload.leagues.length, 1);
-  assert.equal(calls, 2); // matches + leagues
+  assert.equal(first.payload.leagues[0].live, 1);
+  assert.equal(calls, 1); // single RapidAPI call (no separate /leagues call)
 
   const second = await live.getStreams();
   assert.equal(second.payload.state, "live");
-  assert.equal(calls, 2); // cached
+  assert.equal(calls, 1); // cached
+
+  // Past cache TTL + 429 -> serves cached data and applies cooldown
+  clock += 25 * 60_000;
+  should429 = true;
+  const third = await live.getStreams();
+  assert.equal(third.status, 200);
+  assert.equal(third.payload.state, "cached");
+  assert.equal(calls, 2);
+
+  // Subsequent call during 429 cooldown should NOT hit RapidAPI again
+  const fourth = await live.getStreams(true);
+  assert.equal(fourth.status, 200);
+  assert.equal(fourth.payload.state, "cached");
+  assert.equal(calls, 2);
 });

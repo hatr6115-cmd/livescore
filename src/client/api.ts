@@ -238,7 +238,7 @@ export async function fetchStreams(
   try {
     res = await fetch(`/api/streams${suffix}`, {
       signal,
-      cache: "no-store",
+      cache: fresh ? "no-store" : "default",
       headers: { Accept: "application/json" },
     });
   } catch (err) {

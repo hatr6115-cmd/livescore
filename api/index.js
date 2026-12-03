@@ -1022,8 +1022,9 @@ function createStandings(deps = {}) {
 // src/server/streams.ts
 var RAPIDAPI_HOST = "football-live-streaming-api.p.rapidapi.com";
 var STREAMS_BASE = `https://${RAPIDAPI_HOST}`;
-var STREAMS_CACHE_TTL_MS = 8e3;
-var STREAMS_FORCE_MIN_AGE_MS = 2e3;
+var STREAMS_CACHE_TTL_MS = 20 * 6e4;
+var STREAMS_FORCE_MIN_AGE_MS = 2 * 6e4;
+var RATE_LIMIT_BACKOFF_MS = 5 * 6e4;
 function safeHttpsUrl(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -1095,44 +1096,63 @@ function normalizeStreamMatch(raw, idx) {
     servers
   };
 }
-function normalizeStreamLeagues(raw) {
-  if (!Array.isArray(raw)) return [];
-  const leagues = [];
-  for (const item of raw) {
-    const name = typeof item?.name === "string" ? item.name.trim() : "";
-    if (!name) continue;
-    leagues.push({
-      name,
-      logo: safeHttpsUrl(item.logo),
-      matches: typeof item.matches === "number" ? item.matches : 0,
-      live: typeof item.live === "number" ? item.live : 0,
-      upcoming: typeof item.upcoming === "number" ? item.upcoming : 0
-    });
+function deriveLeaguesFromMatches(matches) {
+  const byLeague = /* @__PURE__ */ new Map();
+  for (const m of matches) {
+    const existing = byLeague.get(m.leagueName);
+    if (!existing) {
+      byLeague.set(m.leagueName, {
+        name: m.leagueName,
+        logo: m.leagueLogo,
+        matches: 1,
+        live: m.status === "live" ? 1 : 0,
+        upcoming: m.status === "upcoming" ? 1 : 0
+      });
+    } else {
+      existing.matches++;
+      if (m.status === "live") existing.live++;
+      else if (m.status === "upcoming") existing.upcoming++;
+      if (!existing.logo && m.leagueLogo) existing.logo = m.leagueLogo;
+    }
   }
-  return leagues;
+  return Array.from(byLeague.values()).sort(
+    (a, b) => b.live - a.live || b.matches - a.matches
+  );
 }
+var RateLimitError = class extends Error {
+  retryAfterMs;
+  constructor(message, retryAfterMs) {
+    super(message);
+    this.retryAfterMs = retryAfterMs;
+  }
+};
 function createStreams(deps = {}) {
   const now = deps.now ?? Date.now;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const apiKey = deps.apiKey?.trim() || void 0;
   let cache = null;
   let inFlight = null;
+  let rateLimitedUntil = 0;
+  let lastRateLimitMsg = "";
   async function fetchUpstream() {
     const headers = {
       "x-rapidapi-key": apiKey ?? "",
       "x-rapidapi-host": RAPIDAPI_HOST,
       Accept: "application/json"
     };
-    const [matchesRes, leaguesRes] = await Promise.all([
-      fetchImpl(`${STREAMS_BASE}/matches?popular=true`, {
-        headers,
-        signal: AbortSignal.timeout(1e4)
-      }),
-      fetchImpl(`${STREAMS_BASE}/leagues?popular=true`, {
-        headers,
-        signal: AbortSignal.timeout(1e4)
-      }).catch(() => null)
-    ]);
+    const matchesRes = await fetchImpl(`${STREAMS_BASE}/matches?popular=true`, {
+      headers,
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (matchesRes.status === 429) {
+      const resetSec = Number(matchesRes.headers.get("x-ratelimit-requests-reset"));
+      const retryMs = Number.isFinite(resetSec) && resetSec > 0 ? Math.min(resetSec * 1e3, 15 * 6e4) : RATE_LIMIT_BACKOFF_MS;
+      const hours = Number.isFinite(resetSec) && resetSec > 0 ? ` (quota resets in ~${Math.max(1, Math.ceil(resetSec / 3600))}h)` : "";
+      throw new RateLimitError(
+        `Daily RapidAPI stream quota reached (HTTP 429)${hours}.`,
+        retryMs
+      );
+    }
     if (!matchesRes.ok) {
       throw new Error(`Streaming API responded with HTTP ${matchesRes.status}`);
     }
@@ -1145,13 +1165,11 @@ function createStreams(deps = {}) {
       if (a.status !== "live" && b.status === "live") return 1;
       return Date.parse(a.matchTime) - Date.parse(b.matchTime);
     });
-    let leagues = [];
-    if (leaguesRes && leaguesRes.ok) {
-      const leaguesBody = await leaguesRes.json();
-      leagues = normalizeStreamLeagues(leaguesBody?.leagues);
-    }
+    const leagues = deriveLeaguesFromMatches(matches);
     const entry = { matches, leagues, fetchedAt: now() };
     cache = entry;
+    rateLimitedUntil = 0;
+    lastRateLimitMsg = "";
     return entry;
   }
   async function getStreams(forceFresh = false) {
@@ -1170,6 +1188,7 @@ function createStreams(deps = {}) {
     }
     const currentMs = now();
     const maxAge = forceFresh ? STREAMS_FORCE_MIN_AGE_MS : STREAMS_CACHE_TTL_MS;
+    const cdnCacheControl = "public, s-maxage=900, stale-while-revalidate=1800";
     if (cache && currentMs - cache.fetchedAt < maxAge) {
       return {
         payload: {
@@ -1180,7 +1199,35 @@ function createStreams(deps = {}) {
           message: "Live streams ready."
         },
         status: 200,
-        cacheControl: "no-store"
+        cacheControl: cdnCacheControl
+      };
+    }
+    if (currentMs < rateLimitedUntil) {
+      if (cache) {
+        return {
+          payload: {
+            state: "cached",
+            matches: cache.matches,
+            leagues: cache.leagues,
+            fetchedAt: new Date(cache.fetchedAt).toISOString(),
+            message: "Showing cached stream links while RapidAPI quota resets.",
+            error: lastRateLimitMsg
+          },
+          status: 200,
+          cacheControl: "public, s-maxage=300"
+        };
+      }
+      return {
+        payload: {
+          state: "unavailable",
+          matches: [],
+          leagues: [],
+          fetchedAt: null,
+          message: "Live streams are temporarily rate-limited.",
+          error: lastRateLimitMsg
+        },
+        status: 503,
+        cacheControl: "public, s-maxage=120"
       };
     }
     try {
@@ -1196,9 +1243,13 @@ function createStreams(deps = {}) {
           message: "Live streams ready."
         },
         status: 200,
-        cacheControl: "no-store"
+        cacheControl: cdnCacheControl
       };
     } catch (err) {
+      if (err instanceof RateLimitError) {
+        rateLimitedUntil = currentMs + err.retryAfterMs;
+        lastRateLimitMsg = err.message;
+      }
       const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
       if (cache) {
         return {
@@ -1211,7 +1262,7 @@ function createStreams(deps = {}) {
             error: errorMessage
           },
           status: 200,
-          cacheControl: "no-store"
+          cacheControl: "public, s-maxage=300"
         };
       }
       return {
@@ -1224,7 +1275,7 @@ function createStreams(deps = {}) {
           error: errorMessage
         },
         status: 503,
-        cacheControl: "no-store"
+        cacheControl: err instanceof RateLimitError ? "public, s-maxage=120" : "no-store"
       };
     }
   }

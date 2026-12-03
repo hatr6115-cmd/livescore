@@ -582,21 +582,14 @@ export function ScoresPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const loadStreams = () => {
-      fetchStreams(controller.signal)
-        .then((res) => {
-          if (!controller.signal.aborted && res.matches.length > 0) {
-            setStreams(res.matches);
-          }
-        })
-        .catch(() => {});
-    };
-    loadStreams();
-    const timer = setInterval(loadStreams, 20_000);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
+    fetchStreams(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && res.matches.length > 0) {
+          setStreams(res.matches);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   const mergedStreams = useMemo(

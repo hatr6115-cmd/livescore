@@ -17,8 +17,6 @@ import { StreamPlayerModal } from "../StreamPlayer";
 
 type WatchTab = "streams" | "highlights";
 
-const STREAMS_POLL_MS = 10_000;
-
 function LeagueLogo({ src }: { src: string | null }) {
   const [failed, setFailed] = useState(false);
 
@@ -255,23 +253,6 @@ export function WatchPage() {
       });
     return () => controller.abort();
   }, [streamsTick]);
-
-  // Real-time auto-polling for streams when on Watch -> Live streams
-  useEffect(() => {
-    if (tab !== "streams") return;
-    const timer = setInterval(() => reloadStreams(false), STREAMS_POLL_MS);
-    return () => clearInterval(timer);
-  }, [tab, reloadStreams]);
-
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && tab === "streams") {
-        reloadStreams(true);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [tab, reloadStreams]);
 
   useEffect(() => {
     const controller = new AbortController();
