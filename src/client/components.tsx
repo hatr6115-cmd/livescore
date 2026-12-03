@@ -90,11 +90,13 @@ export function MatchRow({
   onOpen,
   pinned = false,
   onTogglePin,
+  goalFlash = false,
 }: {
   match: MatchItem;
   onOpen: (match: MatchItem) => void;
   pinned?: boolean;
   onTogglePin?: (matchId: number) => void;
+  goalFlash?: boolean;
 }) {
   const live = isLive(match.status);
   const scored = hasScore(match);
@@ -102,11 +104,15 @@ export function MatchRow({
   const label = `${match.home.name} ${scored ? scoreText(match) : "versus"} ${match.away.name}, ${statusText(match)}`;
 
   return (
-    <div className={`match-row${live ? " match--live" : ""}`}>
+    <div className={`match-row${live ? " match--live" : ""}${goalFlash ? " match--goal" : ""}`}>
       <button type="button" className="match" onClick={() => onOpen(match)} aria-label={label}>
         <span className="match__time">
           <span className={live ? "live-text" : undefined}>{statusLabel(match)}</span>
-          {!upcoming && <span className="match__kickoff">{formatTime(match.utcDate)}</span>}
+          {goalFlash ? (
+            <span className="goal-pill">GOAL!</span>
+          ) : (
+            !upcoming && <span className="match__kickoff">{formatTime(match.utcDate)}</span>
+          )}
         </span>
         <span className="team team--home">
           <Crest team={match.home} />

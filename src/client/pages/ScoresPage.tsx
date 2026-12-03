@@ -17,6 +17,7 @@ import {
   type StatusFilter,
 } from "../../shared/types";
 import { fetchMatchDetail } from "../api";
+import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { Crest, MatchRow, Modal, SkeletonList, useDocumentTitle } from "../components";
 import { usePinnedMatches } from "../favorites";
@@ -420,6 +421,10 @@ export function ScoresPage() {
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
+  const { alertsEnabled, toggleAlerts, isGoalFlash } = useGoalAlerts(
+    payload?.matches ?? [],
+    pinnedIds,
+  );
 
   useEffect(() => {
     const compParam = searchParams.get("competition")?.toUpperCase() ?? "";
@@ -479,14 +484,41 @@ export function ScoresPage() {
     [searchAndPinFiltered, statusFilter],
   );
 
-  const grouped = useMemo(
-    () =>
-      COMPETITIONS.map((comp) => ({
-        comp,
-        matches: visibleMatches.filter((m) => m.competition === comp.code),
-      })).filter((g) => g.matches.length > 0),
-    [visibleMatches],
-  );
+  const liveNowMatches = useMemo(() => {
+    if (statusFilter !== "ALL") return [];
+    return visibleMatches
+      .filter((m) => isLive(m.status))
+      .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate));
+  }, [visibleMatches, statusFilter]);
+
+  const grouped = useMemo(() => {
+    const remaining =
+      liveNowMatches.length > 0
+        ? visibleMatches.filter((m) => !isLive(m.status))
+        : visibleMatches;
+
+    return COMPETITIONS.map((comp) => ({
+      comp,
+      matches: remaining.filter((m) => m.competition === comp.code),
+    })).filter((g) => g.matches.length > 0);
+  }, [visibleMatches, liveNowMatches]);
+
+  const nextMatchDay = useMemo(() => {
+    const all = payload?.matches ?? [];
+    const candidateDays = days.filter((d) => {
+      if (d === activeDay) return false;
+      return all.some(
+        (m) =>
+          localDateKey(Date.parse(m.utcDate)) === d &&
+          (competition === "ALL" || m.competition === competition),
+      );
+    });
+    return (
+      candidateDays.find((d) => d > activeDay) ??
+      candidateDays[candidateDays.length - 1] ??
+      null
+    );
+  }, [payload, days, activeDay, competition]);
 
   const counts = useMemo(
     () => ({
@@ -592,6 +624,19 @@ export function ScoresPage() {
                 </button>
                 <button
                   type="button"
+                  className={`chip${alertsEnabled ? " is-active" : ""}`}
+                  aria-pressed={alertsEnabled}
+                  title={
+                    pinnedIds.length > 0
+                      ? "Notify on goals in your pinned matches"
+                      : "Notify on goals in live matches"
+                  }
+                  onClick={toggleAlerts}
+                >
+                  {alertsEnabled ? "🔔 Alerts on" : "🔕 Alerts"}
+                </button>
+                <button
+                  type="button"
                   className="btn btn--ghost btn--sm"
                   onClick={() => reload(true)}
                   disabled={loading}
@@ -658,34 +703,67 @@ export function ScoresPage() {
 
               {isInitialLoading ? (
                 <SkeletonList />
-              ) : grouped.length > 0 ? (
-                grouped.map(({ comp, matches }) => (
-                  <section key={comp.code} className="group" aria-label={comp.name}>
-                    <header className="group__head">
-                      <h3>{comp.name}</h3>
-                      <span className="muted">{comp.area}</span>
-                      <span className="tag">{comp.code}</span>
-                    </header>
-                    {matches.map((match) => (
-                      <MatchRow
-                        key={match.id}
-                        match={match}
-                        onOpen={setActiveMatch}
-                        pinned={isPinned(match.id)}
-                        onTogglePin={togglePin}
-                      />
-                    ))}
-                  </section>
-                ))
+              ) : liveNowMatches.length > 0 || grouped.length > 0 ? (
+                <>
+                  {liveNowMatches.length > 0 && (
+                    <section className="group group--live" aria-label="Live now">
+                      <header className="group__head">
+                        <h3>Live Now</h3>
+                        <span className="muted">In play</span>
+                        <span className="tag tag--live">{liveNowMatches.length}</span>
+                      </header>
+                      {liveNowMatches.map((match) => (
+                        <MatchRow
+                          key={match.id}
+                          match={match}
+                          onOpen={setActiveMatch}
+                          pinned={isPinned(match.id)}
+                          onTogglePin={togglePin}
+                          goalFlash={isGoalFlash(match.id)}
+                        />
+                      ))}
+                    </section>
+                  )}
+                  {grouped.map(({ comp, matches }) => (
+                    <section key={comp.code} className="group" aria-label={comp.name}>
+                      <header className="group__head">
+                        <h3>{comp.name}</h3>
+                        <span className="muted">{comp.area}</span>
+                        <span className="tag">{comp.code}</span>
+                      </header>
+                      {matches.map((match) => (
+                        <MatchRow
+                          key={match.id}
+                          match={match}
+                          onOpen={setActiveMatch}
+                          pinned={isPinned(match.id)}
+                          onTogglePin={togglePin}
+                          goalFlash={isGoalFlash(match.id)}
+                        />
+                      ))}
+                    </section>
+                  ))}
+                </>
               ) : (
                 <div className="empty">
                   <h3>No matches to show</h3>
                   <p>Nothing matches these filters on {formatLongDate(activeDay)}.</p>
-                  {hasFilters && (
-                    <button type="button" className="btn btn--ghost" onClick={resetFilters}>
-                      Reset filters
-                    </button>
-                  )}
+                  <div className="empty__actions">
+                    {nextMatchDay && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => setSelectedDay(nextMatchDay)}
+                      >
+                        Jump to {formatLongDate(nextMatchDay)}
+                      </button>
+                    )}
+                    {hasFilters && (
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={resetFilters}>
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </section>

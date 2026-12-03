@@ -8,3 +8,6 @@ public/hero.jpg
 .vercel/
 _api/
 *.log
+
+.vercel
+.env*
