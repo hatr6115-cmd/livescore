@@ -171,6 +171,50 @@ export interface ClubDetailPayload {
   club: ClubDetail | null;
 }
 
+export type StreamFormat = "hls" | "flv" | "dash" | "other";
+
+export interface StreamServer {
+  name: string;
+  url: string;
+  type: string;
+  format: StreamFormat;
+  playable: boolean;
+}
+
+export interface StreamTeam {
+  name: string;
+  logo: string | null;
+  score: string | null;
+}
+
+export interface StreamMatch {
+  id: string;
+  matchTime: string;
+  status: "live" | "upcoming" | "finished";
+  leagueName: string;
+  leagueLogo: string | null;
+  home: StreamTeam;
+  away: StreamTeam;
+  servers: StreamServer[];
+}
+
+export interface StreamLeague {
+  name: string;
+  logo: string | null;
+  matches: number;
+  live: number;
+  upcoming: number;
+}
+
+export interface StreamsPayload {
+  state: "live" | "cached" | "unconfigured" | "unavailable";
+  matches: StreamMatch[];
+  leagues: StreamLeague[];
+  fetchedAt: string | null;
+  message: string;
+  error?: string;
+}
+
 export function isLive(status: MatchStatus): boolean {
   return status === "IN_PLAY" || status === "PAUSED";
 }

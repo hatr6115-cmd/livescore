@@ -1019,6 +1019,220 @@ function createStandings(deps = {}) {
   };
 }
 
+// src/server/streams.ts
+var RAPIDAPI_HOST = "football-live-streaming-api.p.rapidapi.com";
+var STREAMS_BASE = `https://${RAPIDAPI_HOST}`;
+var STREAMS_CACHE_TTL_MS = 15e3;
+function safeHttpsUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    return trimmed;
+  }
+  return null;
+}
+function detectFormat(url) {
+  const clean = url.split("?")[0].split("|")[0].toLowerCase();
+  if (clean.endsWith(".m3u8")) return "hls";
+  if (clean.endsWith(".flv")) return "flv";
+  if (clean.endsWith(".mpd")) return "dash";
+  return "other";
+}
+function serverPriority(s) {
+  if (s.format === "hls" && s.type === "direct") return 0;
+  if (s.format === "hls") return 1;
+  if (s.format === "dash") return 2;
+  if (s.format === "flv") return 3;
+  return 4;
+}
+function normalizeStreamServer(raw, idx) {
+  const s = raw;
+  if (typeof s?.url !== "string" || s.url.trim() === "") return null;
+  const cleanUrl = s.url.split("|")[0].trim();
+  if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+    return null;
+  }
+  const format = detectFormat(cleanUrl);
+  const type = typeof s.type === "string" && s.type.trim() !== "" ? s.type.trim() : "direct";
+  return {
+    name: typeof s.name === "string" && s.name.trim() !== "" ? s.name.trim() : `Server ${idx + 1}`,
+    url: cleanUrl,
+    type,
+    format,
+    playable: format === "hls"
+  };
+}
+function normalizeStreamMatch(raw, idx) {
+  const m = raw;
+  const homeName = typeof m?.home_team_name === "string" ? m.home_team_name.trim() : "";
+  const awayName = typeof m?.away_team_name === "string" ? m.away_team_name.trim() : "";
+  if (!homeName || !awayName) return null;
+  const epochSec = typeof m.match_time === "number" ? m.match_time : Number(m.match_time);
+  const matchTime = Number.isFinite(epochSec) && epochSec > 0 ? new Date(epochSec * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+  const rawStatus = typeof m.match_status === "string" ? m.match_status.toLowerCase() : "vs";
+  const status = rawStatus === "live" ? "live" : rawStatus === "finished" || rawStatus === "ft" ? "finished" : "upcoming";
+  const servers = Array.isArray(m.servers) ? m.servers.map((s, i) => normalizeStreamServer(s, i)).filter((s) => s !== null).sort((a, b) => serverPriority(a) - serverPriority(b)) : [];
+  const homeScore = typeof m.homeTeamScore === "string" && m.homeTeamScore.trim() !== "" ? m.homeTeamScore.trim() : typeof m.homeTeamScore === "number" ? String(m.homeTeamScore) : null;
+  const awayScore = typeof m.awayTeamScore === "string" && m.awayTeamScore.trim() !== "" ? m.awayTeamScore.trim() : typeof m.awayTeamScore === "number" ? String(m.awayTeamScore) : null;
+  const leagueName = typeof m.league_name === "string" && m.league_name.trim() !== "" ? m.league_name.trim() : "Football";
+  return {
+    id: `${epochSec || idx}-${homeName.toLowerCase().replace(/\W+/g, "")}-${awayName.toLowerCase().replace(/\W+/g, "")}`,
+    matchTime,
+    status,
+    leagueName,
+    leagueLogo: safeHttpsUrl(m.league_logo),
+    home: {
+      name: homeName,
+      logo: safeHttpsUrl(m.home_team_logo),
+      score: status === "upcoming" ? null : homeScore
+    },
+    away: {
+      name: awayName,
+      logo: safeHttpsUrl(m.away_team_logo),
+      score: status === "upcoming" ? null : awayScore
+    },
+    servers
+  };
+}
+function normalizeStreamLeagues(raw) {
+  if (!Array.isArray(raw)) return [];
+  const leagues = [];
+  for (const item of raw) {
+    const name = typeof item?.name === "string" ? item.name.trim() : "";
+    if (!name) continue;
+    leagues.push({
+      name,
+      logo: safeHttpsUrl(item.logo),
+      matches: typeof item.matches === "number" ? item.matches : 0,
+      live: typeof item.live === "number" ? item.live : 0,
+      upcoming: typeof item.upcoming === "number" ? item.upcoming : 0
+    });
+  }
+  return leagues;
+}
+function createStreams(deps = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const apiKey = deps.apiKey?.trim() || void 0;
+  let cache = null;
+  let inFlight = null;
+  async function fetchUpstream() {
+    const headers = {
+      "x-rapidapi-key": apiKey ?? "",
+      "x-rapidapi-host": RAPIDAPI_HOST,
+      Accept: "application/json"
+    };
+    const [matchesRes, leaguesRes] = await Promise.all([
+      fetchImpl(`${STREAMS_BASE}/matches?popular=true`, {
+        headers,
+        signal: AbortSignal.timeout(1e4)
+      }),
+      fetchImpl(`${STREAMS_BASE}/leagues?popular=true`, {
+        headers,
+        signal: AbortSignal.timeout(1e4)
+      }).catch(() => null)
+    ]);
+    if (!matchesRes.ok) {
+      throw new Error(`Streaming API responded with HTTP ${matchesRes.status}`);
+    }
+    const matchesBody = await matchesRes.json();
+    if (!Array.isArray(matchesBody?.matches)) {
+      throw new Error("Streaming API returned an unexpected payload");
+    }
+    const matches = matchesBody.matches.map((m, i) => normalizeStreamMatch(m, i)).filter((m) => m !== null).sort((a, b) => {
+      if (a.status === "live" && b.status !== "live") return -1;
+      if (a.status !== "live" && b.status === "live") return 1;
+      return Date.parse(a.matchTime) - Date.parse(b.matchTime);
+    });
+    let leagues = [];
+    if (leaguesRes && leaguesRes.ok) {
+      const leaguesBody = await leaguesRes.json();
+      leagues = normalizeStreamLeagues(leaguesBody?.leagues);
+    }
+    const entry = { matches, leagues, fetchedAt: now() };
+    cache = entry;
+    return entry;
+  }
+  async function getStreams(forceFresh = false) {
+    if (!apiKey) {
+      return {
+        payload: {
+          state: "unconfigured",
+          matches: [],
+          leagues: [],
+          fetchedAt: null,
+          message: "Live streaming API key is not configured on the server."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    const currentMs = now();
+    const maxAge = forceFresh ? 3e3 : STREAMS_CACHE_TTL_MS;
+    if (cache && currentMs - cache.fetchedAt < maxAge) {
+      return {
+        payload: {
+          state: "live",
+          matches: cache.matches,
+          leagues: cache.leagues,
+          fetchedAt: new Date(cache.fetchedAt).toISOString(),
+          message: "Live streams ready."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    try {
+      const entry = await (inFlight ??= fetchUpstream().finally(() => {
+        inFlight = null;
+      }));
+      return {
+        payload: {
+          state: "live",
+          matches: entry.matches,
+          leagues: entry.leagues,
+          fetchedAt: new Date(entry.fetchedAt).toISOString(),
+          message: "Live streams ready."
+        },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
+      if (cache) {
+        return {
+          payload: {
+            state: "cached",
+            matches: cache.matches,
+            leagues: cache.leagues,
+            fetchedAt: new Date(cache.fetchedAt).toISOString(),
+            message: "Showing last saved stream list.",
+            error: errorMessage
+          },
+          status: 200,
+          cacheControl: "no-store"
+        };
+      }
+      return {
+        payload: {
+          state: "unavailable",
+          matches: [],
+          leagues: [],
+          fetchedAt: null,
+          message: "Live streams are unavailable right now.",
+          error: errorMessage
+        },
+        status: 503,
+        cacheControl: "no-store"
+      };
+    }
+  }
+  return {
+    getStreams,
+    mode: () => apiKey ? "live" : "unconfigured"
+  };
+}
+
 // src/server/teams.ts
 var TEAMS_ENDPOINT = "https://api.football-data.org/v4/teams";
 var TEAM_CACHE_TTL_MS = 6e4;
@@ -1312,6 +1526,7 @@ var standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 var scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 var teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
 var videos = createVideosFeed();
+var streams = createStreams({ apiKey: process.env.RAPIDAPI_KEY });
 function parseTzOffset(raw) {
   const num = Number(raw);
   return Number.isFinite(num) && num >= -840 && num <= 840 ? Math.round(num) : 0;
@@ -1365,6 +1580,10 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
 }).get("/videos", async (c) => {
   const fresh = c.req.query("fresh") === "1";
   const { payload, status, cacheControl } = await videos.getVideos(fresh);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/streams", async (c) => {
+  const fresh = c.req.query("fresh") === "1";
+  const { payload, status, cacheControl } = await streams.getStreams(fresh);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 });
 var app = new Hono();

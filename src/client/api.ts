@@ -7,6 +7,7 @@ import type {
   MatchesPayload,
   ScorersPayload,
   StandingsPayload,
+  StreamsPayload,
 } from "../shared/types";
 import { VIDEOS, type VideosPayload } from "../shared/videos";
 
@@ -225,5 +226,47 @@ export async function fetchVideos(
   } catch (err) {
     if (signal?.aborted) throw err;
     return { state: "fallback", videos: VIDEOS, fetchedAt: null };
+  }
+}
+
+export async function fetchStreams(
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<StreamsPayload> {
+  const suffix = fresh ? `?fresh=1&_=${Date.now()}` : "";
+  let res: Response;
+  try {
+    res = await fetch(`/api/streams${suffix}`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return {
+      state: "unavailable",
+      matches: [],
+      leagues: [],
+      fetchedAt: null,
+      message: "Live streams are unavailable right now.",
+      error: "The Eddysports API could not be reached.",
+    };
+  }
+
+  try {
+    const body = (await res.json()) as StreamsPayload;
+    if (!body || typeof body.state !== "string" || !Array.isArray(body.matches)) {
+      throw new Error("unexpected payload");
+    }
+    return body;
+  } catch {
+    return {
+      state: "unavailable",
+      matches: [],
+      leagues: [],
+      fetchedAt: null,
+      message: "Live streams are unavailable right now.",
+      error: `The Eddysports API returned an unexpected response (HTTP ${res.status}).`,
+    };
   }
 }

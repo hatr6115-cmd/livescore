@@ -12,12 +12,13 @@
     "build:api": "esbuild src/server/vercel.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js && node -e \"require('fs').copyFileSync('api/index.js','api/[...path].js')\"",
     "build": "node scripts/fetch-hero.mjs && vite build && npm run build:api && esbuild src/server/node.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/node.js",
     "start": "node dist-server/node.js",
-    "test": "tsx test/feed.test.ts && tsx test/standings.test.ts && tsx test/scorers.test.ts && tsx test/videos.test.ts"
+    "test": "tsx test/feed.test.ts && tsx test/standings.test.ts && tsx test/scorers.test.ts && tsx test/videos.test.ts && tsx test/streams.test.ts"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "5.3.0",
     "@fontsource/inter": "5.3.0",
     "@hono/node-server": "2.1.11",
+    "hls.js": "^1.7.4",
     "hono": "4.13.23",
     "react": "19.3.1",
     "react-dom": "19.3.1",
