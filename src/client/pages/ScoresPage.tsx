@@ -15,12 +15,17 @@ import {
   type MatchesPayload,
   type MatchItem,
   type StatusFilter,
+  type TeamInfo,
 } from "../../shared/types";
 import { fetchMatchDetail } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { Crest, MatchRow, Modal, SkeletonList, useDocumentTitle } from "../components";
-import { usePinnedMatches } from "../favorites";
+import {
+  matchInvolvesFollowedClub,
+  useFollowedClubs,
+  usePinnedMatches,
+} from "../favorites";
 import {
   dayParts,
   formatDateTime,
@@ -224,12 +229,16 @@ function MatchDetailModal({
   payload,
   pinned,
   onTogglePin,
+  isClubFollowed,
+  onToggleFollowClub,
   onClose,
 }: {
   match: MatchItem;
   payload: MatchesPayload;
   pinned: boolean;
   onTogglePin: (matchId: number) => void;
+  isClubFollowed: (team: TeamInfo) => boolean;
+  onToggleFollowClub: (team: TeamInfo) => void;
   onClose: () => void;
 }) {
   const comp = COMPETITION_BY_CODE[match.competition];
@@ -286,11 +295,27 @@ function MatchDetailModal({
           <div className="detail__team">
             <Crest team={match.home} />
             <span>{match.home.name}</span>
+            <button
+              type="button"
+              className={`follow-pill${isClubFollowed(match.home) ? " is-following" : ""}`}
+              aria-pressed={isClubFollowed(match.home)}
+              onClick={() => onToggleFollowClub(match.home)}
+            >
+              {isClubFollowed(match.home) ? "♥ Following" : "♡ Follow"}
+            </button>
           </div>
           <div className="detail__score">{scoreText(match)}</div>
           <div className="detail__team">
             <Crest team={match.away} />
             <span>{match.away.name}</span>
+            <button
+              type="button"
+              className={`follow-pill${isClubFollowed(match.away) ? " is-following" : ""}`}
+              aria-pressed={isClubFollowed(match.away)}
+              onClick={() => onToggleFollowClub(match.away)}
+            >
+              {isClubFollowed(match.away) ? "♥ Following" : "♡ Follow"}
+            </button>
           </div>
         </div>
 
@@ -418,12 +443,15 @@ export function ScoresPage() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [query, setQuery] = useState(initialTeam);
   const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [myTeamsOnly, setMyTeamsOnly] = useState(false);
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
+  const { followedClubs, isClubFollowed, toggleFollowClub } = useFollowedClubs();
   const { alertsEnabled, toggleAlerts, isGoalFlash } = useGoalAlerts(
     payload?.matches ?? [],
     pinnedIds,
+    followedClubs,
   );
 
   useEffect(() => {
@@ -467,6 +495,7 @@ export function ScoresPage() {
     const q = query.trim().toLowerCase();
     return compFiltered.filter((m) => {
       if (pinnedOnly && !isPinned(m.id)) return false;
+      if (myTeamsOnly && !matchInvolvesFollowedClub(m, followedClubs)) return false;
       if (!q) return true;
       const compName = COMPETITION_BY_CODE[m.competition]?.name.toLowerCase() ?? "";
       return (
@@ -477,7 +506,7 @@ export function ScoresPage() {
         compName.includes(q)
       );
     });
-  }, [compFiltered, query, pinnedOnly, isPinned]);
+  }, [compFiltered, query, pinnedOnly, myTeamsOnly, followedClubs, isPinned]);
 
   const visibleMatches = useMemo(
     () => searchAndPinFiltered.filter((m) => matchesStatus(m, statusFilter)),
@@ -491,17 +520,28 @@ export function ScoresPage() {
       .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate));
   }, [visibleMatches, statusFilter]);
 
+  const myTeamsMatches = useMemo(() => {
+    if (statusFilter !== "ALL" || myTeamsOnly || followedClubs.length === 0) return [];
+    return visibleMatches
+      .filter((m) => !isLive(m.status) && matchInvolvesFollowedClub(m, followedClubs))
+      .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate));
+  }, [visibleMatches, statusFilter, myTeamsOnly, followedClubs]);
+
   const grouped = useMemo(() => {
+    const excludedIds = new Set<number>([
+      ...liveNowMatches.map((m) => m.id),
+      ...myTeamsMatches.map((m) => m.id),
+    ]);
     const remaining =
-      liveNowMatches.length > 0
-        ? visibleMatches.filter((m) => !isLive(m.status))
+      excludedIds.size > 0
+        ? visibleMatches.filter((m) => !excludedIds.has(m.id))
         : visibleMatches;
 
     return COMPETITIONS.map((comp) => ({
       comp,
       matches: remaining.filter((m) => m.competition === comp.code),
     })).filter((g) => g.matches.length > 0);
-  }, [visibleMatches, liveNowMatches]);
+  }, [visibleMatches, liveNowMatches, myTeamsMatches]);
 
   const nextMatchDay = useMemo(() => {
     const all = payload?.matches ?? [];
@@ -535,6 +575,11 @@ export function ScoresPage() {
     [compFiltered, isPinned],
   );
 
+  const myTeamsCountOnDay = useMemo(
+    () => compFiltered.filter((m) => matchInvolvesFollowedClub(m, followedClubs)).length,
+    [compFiltered, followedClubs],
+  );
+
   const featured = useMemo(() => {
     const sorted = [...compFiltered].sort(
       (a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate),
@@ -549,7 +594,8 @@ export function ScoresPage() {
     statusFilter !== "ALL" ||
     activeDay !== today ||
     query.trim() !== "" ||
-    pinnedOnly;
+    pinnedOnly ||
+    myTeamsOnly;
 
   const resetFilters = () => {
     setCompetition("ALL");
@@ -557,6 +603,7 @@ export function ScoresPage() {
     setSelectedDay(today);
     setQuery("");
     setPinnedOnly(false);
+    setMyTeamsOnly(false);
     setSearchParams({});
   };
 
@@ -624,11 +671,19 @@ export function ScoresPage() {
                 </button>
                 <button
                   type="button"
+                  className={`chip chip--teams${myTeamsOnly ? " is-active" : ""}`}
+                  aria-pressed={myTeamsOnly}
+                  onClick={() => setMyTeamsOnly((v) => !v)}
+                >
+                  ♥ My Teams ({myTeamsCountOnDay})
+                </button>
+                <button
+                  type="button"
                   className={`chip${alertsEnabled ? " is-active" : ""}`}
                   aria-pressed={alertsEnabled}
                   title={
-                    pinnedIds.length > 0
-                      ? "Notify on goals in your pinned matches"
+                    pinnedIds.length > 0 || followedClubs.length > 0
+                      ? "Notify on goals in your pinned matches & followed clubs"
                       : "Notify on goals in live matches"
                   }
                   onClick={toggleAlerts}
@@ -703,7 +758,7 @@ export function ScoresPage() {
 
               {isInitialLoading ? (
                 <SkeletonList />
-              ) : liveNowMatches.length > 0 || grouped.length > 0 ? (
+              ) : liveNowMatches.length > 0 || myTeamsMatches.length > 0 || grouped.length > 0 ? (
                 <>
                   {liveNowMatches.length > 0 && (
                     <section className="group group--live" aria-label="Live now">
@@ -713,6 +768,25 @@ export function ScoresPage() {
                         <span className="tag tag--live">{liveNowMatches.length}</span>
                       </header>
                       {liveNowMatches.map((match) => (
+                        <MatchRow
+                          key={match.id}
+                          match={match}
+                          onOpen={setActiveMatch}
+                          pinned={isPinned(match.id)}
+                          onTogglePin={togglePin}
+                          goalFlash={isGoalFlash(match.id)}
+                        />
+                      ))}
+                    </section>
+                  )}
+                  {myTeamsMatches.length > 0 && (
+                    <section className="group group--teams" aria-label="My teams">
+                      <header className="group__head">
+                        <h3>My Teams</h3>
+                        <span className="muted">Followed clubs</span>
+                        <span className="tag tag--amber">{myTeamsMatches.length}</span>
+                      </header>
+                      {myTeamsMatches.map((match) => (
                         <MatchRow
                           key={match.id}
                           match={match}
@@ -777,6 +851,8 @@ export function ScoresPage() {
           payload={payload}
           pinned={isPinned(activeMatch.id)}
           onTogglePin={togglePin}
+          isClubFollowed={isClubFollowed}
+          onToggleFollowClub={toggleFollowClub}
           onClose={() => setActiveMatch(null)}
         />
       )}

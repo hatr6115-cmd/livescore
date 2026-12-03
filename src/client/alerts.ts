@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isLive, type MatchItem } from "../shared/types";
+import { matchInvolvesFollowedClub } from "./favorites";
 
 const ALERTS_STORAGE_KEY = "eddysports:goal-alerts";
 const GOAL_FLASH_MS = 30_000;
@@ -55,7 +56,11 @@ function sendGoalNotification(match: MatchItem): void {
   }
 }
 
-export function useGoalAlerts(matches: MatchItem[], pinnedIds: number[]) {
+export function useGoalAlerts(
+  matches: MatchItem[],
+  pinnedIds: number[],
+  followedClubs: string[] = [],
+) {
   const [alertsEnabled, setAlertsEnabled] = useState(readAlertsEnabled);
   const [goalFlashMap, setGoalFlashMap] = useState<Record<number, number>>({});
   const prevScoresRef = useRef<Map<number, { home: number | null; away: number | null }>>(
@@ -122,10 +127,12 @@ export function useGoalAlerts(matches: MatchItem[], pinnedIds: number[]) {
       });
 
       if (alertsEnabled) {
-        const watched =
-          pinnedIds.length > 0
-            ? scoredMatches.filter((m) => pinnedIds.includes(m.id))
-            : scoredMatches;
+        const hasFilters = pinnedIds.length > 0 || followedClubs.length > 0;
+        const watched = hasFilters
+          ? scoredMatches.filter(
+              (m) => pinnedIds.includes(m.id) || matchInvolvesFollowedClub(m, followedClubs),
+            )
+          : scoredMatches;
 
         if (watched.length > 0) {
           playGoalChime();
@@ -133,7 +140,7 @@ export function useGoalAlerts(matches: MatchItem[], pinnedIds: number[]) {
         }
       }
     }
-  }, [matches, alertsEnabled, pinnedIds]);
+  }, [matches, alertsEnabled, pinnedIds, followedClubs]);
 
   // Clear expired goal flashes
   useEffect(() => {

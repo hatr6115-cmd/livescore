@@ -12,10 +12,12 @@ import {
   isFinished,
   type MatchItem,
   type StandingsPayload,
+  type TeamInfo,
 } from "../../shared/types";
 import { fetchStandings } from "../api";
 import { useFeed } from "../App";
 import { Crest, SkeletonList, useDocumentTitle } from "../components";
+import { useFollowedClubs } from "../favorites";
 
 const POLL_INTERVAL_MS = 60_000;
 
@@ -78,10 +80,14 @@ function StandingsTable({
   table,
   feedMatches,
   clubFilter,
+  isClubFollowed,
+  onToggleFollowClub,
 }: {
   table: CompetitionTable;
   feedMatches: MatchItem[];
   clubFilter: string;
+  isClubFollowed: (team: TeamInfo) => boolean;
+  onToggleFollowClub: (team: TeamInfo) => void;
 }) {
   const query = clubFilter.trim().toLowerCase();
   const rows = query
@@ -151,14 +157,34 @@ function StandingsTable({
                 >
                   <td className="num">{row.position}</td>
                   <td>
-                    <Link
-                      className="standing-team standing-team--link"
-                      to={`/?competition=${table.competition}&team=${encodeURIComponent(row.team.shortName)}`}
-                      title={`View ${row.team.shortName} matches`}
-                    >
-                      <Crest team={row.team} />
-                      <span>{row.team.shortName}</span>
-                    </Link>
+                    <div className="standing-team-cell">
+                      <button
+                        type="button"
+                        className={`follow-icon-btn${isClubFollowed(row.team) ? " is-following" : ""}`}
+                        aria-pressed={isClubFollowed(row.team)}
+                        aria-label={
+                          isClubFollowed(row.team)
+                            ? `Unfollow ${row.team.shortName}`
+                            : `Follow ${row.team.shortName}`
+                        }
+                        title={
+                          isClubFollowed(row.team)
+                            ? `Unfollow ${row.team.shortName}`
+                            : `Follow ${row.team.shortName}`
+                        }
+                        onClick={() => onToggleFollowClub(row.team)}
+                      >
+                        {isClubFollowed(row.team) ? "♥" : "♡"}
+                      </button>
+                      <Link
+                        className="standing-team standing-team--link"
+                        to={`/?competition=${table.competition}&team=${encodeURIComponent(row.team.shortName)}`}
+                        title={`View ${row.team.shortName} matches`}
+                      >
+                        <Crest team={row.team} />
+                        <span>{row.team.shortName}</span>
+                      </Link>
+                    </div>
                   </td>
                   <td className="num">{row.played}</td>
                   <td className="num">{row.won}</td>
@@ -198,6 +224,7 @@ export function TablePage() {
   const forceFreshRef = useRef(false);
 
   const { payload: feedPayload } = useFeed();
+  const { isClubFollowed, toggleFollowClub } = useFollowedClubs();
 
   useEffect(() => {
     const param = searchParams.get("competition")?.toUpperCase() ?? "";
@@ -338,6 +365,8 @@ export function TablePage() {
             table={activeTable}
             feedMatches={feedPayload?.matches ?? []}
             clubFilter={clubFilter}
+            isClubFollowed={isClubFollowed}
+            onToggleFollowClub={toggleFollowClub}
           />
 
           <div className="table-legend">
