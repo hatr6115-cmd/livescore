@@ -29,11 +29,13 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  overflow-x: clip;
   background-color: var(--bg);
   background-image:
     radial-gradient(ellipse 75% 45% at 50% -10%, rgba(16, 185, 129, 0.15), transparent 70%),
@@ -3060,4 +3062,147 @@ code {
 
 .fav-mini-date {
   font-size: 11.5px;
+}
+
+/* ---------- Chat Emoji Picker ---------- */
+
+.chat-emoji-tray {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  background: rgba(15, 23, 36, 0.96);
+  max-height: 156px;
+  overflow-y: auto;
+}
+
+.chat-emoji-btn {
+  display: grid;
+  place-items: center;
+  padding: 5px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, transform 0.1s ease;
+}
+
+.chat-emoji-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--line);
+  transform: scale(1.08);
+}
+
+.chat-emoji-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.chat-emoji-toggle:hover,
+.chat-emoji-toggle.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- Eddysports Branded Startup & Slow-Connection Splash ---------- */
+
+.app-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  padding-top: max(24px, env(safe-area-inset-top, 0px));
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(34, 197, 94, 0.18), transparent 70%),
+    #070b12;
+}
+
+.app-splash__card {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.app-splash__mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  color: var(--accent);
+  filter: drop-shadow(0 0 22px rgba(34, 197, 94, 0.55));
+  animation: splash-pulse 1.5s infinite ease-in-out;
+}
+
+.app-splash__name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(32px, 6vw, 44px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #ffffff 30%, #94a3b8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.app-splash__bar {
+  width: 140px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+  position: relative;
+}
+
+.app-splash__bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: splash-slide 1.1s infinite ease-in-out;
+}
+
+.app-splash__sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+@keyframes splash-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.94);
+    opacity: 0.85;
+  }
+}
+
+@keyframes splash-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(230%);
+  }
 }

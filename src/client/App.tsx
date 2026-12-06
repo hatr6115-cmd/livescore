@@ -200,10 +200,56 @@ function NotFoundPage() {
   );
 }
 
+function StartupSplash({ slow, onSkip }: { slow: boolean; onSkip: () => void }) {
+  return (
+    <div className="app-splash" role="status" aria-live="polite" aria-label="Loading Eddysports">
+      <div className="app-splash__card">
+        <span className="app-splash__mark" aria-hidden="true">
+          <svg viewBox="0 0 26 26" width="60" height="60" fill="none">
+            <rect width="26" height="26" rx="7" fill="currentColor" />
+            <path
+              d="M7 6h12v3.2H10.6v2.2h6.8v3.1h-6.8v2.3H19V20H7z"
+              fill="#070B12"
+            />
+          </svg>
+        </span>
+        <h1 className="app-splash__name">Eddysports</h1>
+        <div className="app-splash__bar" aria-hidden="true" />
+        <p className="app-splash__sub">
+          {slow ? "Slow connection — loading live scores…" : "Loading live scores & fixtures…"}
+        </p>
+        {slow && (
+          <button type="button" className="btn btn--ghost btn--sm" onClick={onSkip}>
+            Open anyway
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Shell() {
-  const { payload } = useFeed();
+  const { payload, loading } = useFeed();
+  const [minBeatDone, setMinBeatDone] = useState(false);
+  const [slowNet, setSlowNet] = useState(false);
+  const [dismissedSplash, setDismissedSplash] = useState(false);
+
+  useEffect(() => {
+    const minTimer = setTimeout(() => setMinBeatDone(true), 550);
+    const slowTimer = setTimeout(() => setSlowNet(true), 3_000);
+    return () => {
+      clearTimeout(minTimer);
+      clearTimeout(slowTimer);
+    };
+  }, []);
+
+  const showSplash = !dismissedSplash && (!minBeatDone || (!payload && loading));
+
   return (
     <>
+      {showSplash && (
+        <StartupSplash slow={slowNet} onSkip={() => setDismissedSplash(true)} />
+      )}
       <Header />
       <LiveTicker matches={payload?.matches ?? []} />
       <main id="main">

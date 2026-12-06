@@ -6,6 +6,13 @@ import { formatTime } from "./format";
 const NAME_STORAGE_KEY = "eddysports:chat-name";
 const CHAT_POLL_MS = 3_000;
 const QUICK_CHANTS = ["⚽ GOAL!", "🔥 Great save!", "🟨 Foul!", "👏 What a play"];
+const EMOJI_PALETTE = [
+  "⚽", "🥅", "🏆", "🥇", "🔥", "⚡",
+  "👏", "🙌", "🎉", "🥳", "❤️", "💚",
+  "💙", "💛", "🖤", "🤍", "😂", "😅",
+  "😱", "🤯", "😭", "😡", "🟨", "🟥",
+  "🧤", "👀", "💯", "👍", "🙏", "💪",
+];
 
 function readDefaultName(): string {
   try {
@@ -64,7 +71,9 @@ export function MatchChat({
   );
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [showEmojis, setShowEmojis] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
@@ -141,6 +150,7 @@ export function MatchChat({
 
     setMessages((prev) => mergeChatLists(prev, [optimistic]));
     setDraft("");
+    setShowEmojis(false);
     setSending(true);
 
     if (typeof BroadcastChannel !== "undefined") {
@@ -166,6 +176,14 @@ export function MatchChat({
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     void sendText(draft);
+  };
+
+  const insertEmoji = (emoji: string) => {
+    setDraft((prev) => {
+      const next = `${prev}${emoji}`;
+      return next.slice(0, 280);
+    });
+    inputRef.current?.focus();
   };
 
   return (
@@ -236,15 +254,42 @@ export function MatchChat({
         ))}
       </div>
 
+      {showEmojis && (
+        <div className="chat-emoji-tray" role="group" aria-label="Emoji picker">
+          {EMOJI_PALETTE.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="chat-emoji-btn"
+              onClick={() => insertEmoji(emoji)}
+              aria-label={`Insert ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+
       <form className="chat-form" onSubmit={onSubmit}>
+        <button
+          type="button"
+          className={`chat-emoji-toggle${showEmojis ? " is-active" : ""}`}
+          aria-expanded={showEmojis}
+          aria-label="Toggle emoji picker"
+          title="Emojis"
+          onClick={() => setShowEmojis((v) => !v)}
+        >
+          😊
+        </button>
         <label className="sr-only" htmlFor={`chat-input-${safeRoom}`}>
           Send a chat message
         </label>
         <input
+          ref={inputRef}
           id={`chat-input-${safeRoom}`}
           type="text"
           className="chat-input"
-          placeholder="Write a message…"
+          placeholder="Write a message or emoji…"
           maxLength={280}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
