@@ -9,7 +9,7 @@
     "dev:api": "tsx watch src/server/node.ts",
     "dev:web": "vite",
     "typecheck": "tsc --noEmit",
-    "build:api": "esbuild src/server/vercel.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js && node -e \"require('fs').copyFileSync('api/index.js','api/[...path].js')\"",
+    "build:api": "esbuild src/server/vercel.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js",
     "build": "node scripts/fetch-hero.mjs && vite build && npm run build:api && esbuild src/server/node.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/node.js",
     "start": "node dist-server/node.js",
     "test": "tsx test/feed.test.ts && tsx test/standings.test.ts && tsx test/scorers.test.ts && tsx test/videos.test.ts && tsx test/streams.test.ts"

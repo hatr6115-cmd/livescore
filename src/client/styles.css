@@ -428,9 +428,7 @@ code {
 
 .featured__teams {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 14px;
+  gap: 8px;
 }
 
 .featured__team {
@@ -442,25 +440,32 @@ code {
   font-weight: 600;
 }
 
-.featured__team span:last-child {
+.featured__team-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.featured__score {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+.featured__team-score {
+  min-width: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
   font-family: var(--font-display);
-  font-size: 32px;
+  font-size: 22px;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.1;
+  text-align: center;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.featured--live .featured__score {
+.featured__team-score.is-live {
   color: var(--live);
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--live-soft);
 }
 
 .featured__meta {
@@ -919,15 +924,134 @@ code {
 .match {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: 58px minmax(0, 1fr) 26px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   padding: 10px 14px;
   border: 0;
   background: none;
   text-align: left;
   cursor: pointer;
+}
+
+.match__sep {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.team--home {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.team--home .team__score {
+  order: 3;
+}
+
+.team--home .crest {
+  order: 1;
+}
+
+.team--home .team__name {
+  order: 2;
+}
+
+.team--away .team__score {
+  order: 1;
+}
+
+.team--away .crest {
+  order: 2;
+}
+
+.team--away .team__name {
+  order: 3;
+}
+
+.team__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team__score {
+  flex: none;
+  min-width: 26px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.team__score.is-live {
+  color: var(--live);
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--live-soft);
+}
+
+@media (max-width: 640px) {
+  .match {
+    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-areas:
+      "time home"
+      "time away";
+    row-gap: 5px;
+    padding: 9px 12px;
+  }
+
+  .match__time {
+    grid-area: time;
+  }
+
+  .match__sep {
+    display: none;
+  }
+
+  .team--home {
+    grid-area: home;
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .team--away {
+    grid-area: away;
+  }
+
+  .team--home .crest,
+  .team--away .crest {
+    order: 1;
+  }
+
+  .team--home .team__name,
+  .team--away .team__name {
+    order: 2;
+    flex: 1 1 auto;
+  }
+
+  .team--home .team__score,
+  .team--away .team__score {
+    order: 3;
+  }
 }
 
 .pin-btn,
@@ -1068,84 +1192,6 @@ code {
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
-}
-
-.team {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.team--home {
-  flex-direction: row-reverse;
-  text-align: right;
-}
-
-.team__name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.match__score {
-  min-width: 58px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-weight: 700;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.match__score--none {
-  color: var(--muted);
-  font-size: 14px;
-  background: transparent;
-  border-color: transparent;
-}
-
-.match--live .match__score {
-  color: var(--live);
-  border-color: rgba(244, 63, 94, 0.35);
-  background: var(--live-soft);
-}
-
-@media (max-width: 640px) {
-  .match {
-    grid-template-columns: 48px minmax(0, 1fr) auto;
-    grid-template-areas:
-      "time home score"
-      "time away score";
-    row-gap: 5px;
-    padding: 9px 12px;
-  }
-
-  .match__time {
-    grid-area: time;
-  }
-
-  .team--home {
-    grid-area: home;
-    flex-direction: row;
-    text-align: left;
-  }
-
-  .team--away {
-    grid-area: away;
-  }
-
-  .match__score {
-    grid-area: score;
-  }
 }
 
 .empty {

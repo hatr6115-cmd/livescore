@@ -404,10 +404,11 @@ function numOrNull(value) {
 var MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
 var CACHE_TTL_MS = 8e3;
 var FORCE_REFRESH_MIN_AGE_MS = 2e3;
-var WINDOW_PAST_DAYS = 2;
+var WINDOW_PAST_DAYS = 21;
 var WINDOW_FUTURE_DAYS = 4;
 var UPSTREAM_PAST_DAYS = 3;
 var UPSTREAM_FUTURE_DAYS = 5;
+var HISTORY_CACHE_TTL_MS = 20 * 6e4;
 var VALID_STATUSES = /* @__PURE__ */ new Set([
   "SCHEDULED",
   "TIMED",
@@ -505,6 +506,8 @@ function createFeed(deps = {}) {
   let cache = null;
   let inFlight = null;
   let upstreamCalls = 0;
+  let historyCache = null;
+  let historyInFlight = null;
   const detailCache = /* @__PURE__ */ new Map();
   const detailInFlight = /* @__PURE__ */ new Map();
   const h2hCache = /* @__PURE__ */ new Map();
@@ -515,9 +518,23 @@ function createFeed(deps = {}) {
     const dateTo = addDaysKey(todayUtc, UPSTREAM_FUTURE_DAYS);
     return { dateFrom, dateTo, key: `${dateFrom}..${dateTo}` };
   }
-  async function fetchUpstream(range) {
+  function buildHistoryRanges(utcMs) {
+    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
+    const r1From = addDaysKey(todayUtc, -13);
+    const r1To = addDaysKey(todayUtc, -4);
+    const r2From = addDaysKey(todayUtc, -22);
+    const r2To = addDaysKey(todayUtc, -14);
+    return {
+      key: `${r2From}..${r1To}`,
+      windows: [
+        { dateFrom: r1From, dateTo: r1To },
+        { dateFrom: r2From, dateTo: r2To }
+      ]
+    };
+  }
+  async function fetchWindow(dateFrom, dateTo) {
     upstreamCalls++;
-    const url = `${MATCHES_ENDPOINT}?dateFrom=${range.dateFrom}&dateTo=${range.dateTo}&competitions=${COMPETITION_CODES.join(",")}`;
+    const url = `${MATCHES_ENDPOINT}?dateFrom=${dateFrom}&dateTo=${dateTo}&competitions=${COMPETITION_CODES.join(",")}`;
     const res = await fetchImpl(url, {
       headers: {
         "X-Auth-Token": token ?? "",
@@ -532,13 +549,55 @@ function createFeed(deps = {}) {
     if (!Array.isArray(body?.matches)) {
       throw new Error("Football-Data.org returned an unexpected payload");
     }
+    return body.matches.map(normalizeMatch).filter((m) => m !== null);
+  }
+  async function fetchHistory(utcMs) {
+    const { key, windows } = buildHistoryRanges(utcMs);
+    if (historyCache && historyCache.rangeKey === key && utcMs - historyCache.fetchedAt < HISTORY_CACHE_TTL_MS) {
+      return historyCache;
+    }
+    if (historyInFlight) return historyInFlight;
+    historyInFlight = (async () => {
+      try {
+        const settled = await Promise.allSettled(
+          windows.map((w) => fetchWindow(w.dateFrom, w.dateTo))
+        );
+        const collected = [];
+        for (const r of settled) {
+          if (r.status === "fulfilled") collected.push(...r.value);
+        }
+        if (collected.length === 0) return historyCache;
+        const entry = {
+          matches: collected,
+          fetchedAt: now(),
+          rangeKey: key
+        };
+        historyCache = entry;
+        return entry;
+      } catch {
+        return historyCache;
+      } finally {
+        historyInFlight = null;
+      }
+    })();
+    return historyInFlight;
+  }
+  async function fetchUpstream(range) {
+    const matches = await fetchWindow(range.dateFrom, range.dateTo);
     const entry = {
-      matches: body.matches.map(normalizeMatch).filter((m) => m !== null),
+      matches,
       fetchedAt: now(),
       rangeKey: range.key
     };
     cache = entry;
     return entry;
+  }
+  function mergeMatchLists(primary, history) {
+    if (history.length === 0) return primary;
+    const byId = /* @__PURE__ */ new Map();
+    for (const m of history) byId.set(m.id, m);
+    for (const m of primary) byId.set(m.id, m);
+    return Array.from(byId.values());
   }
   async function getMatches(tzOffsetMinutes, forceFresh = false) {
     const currentMs = now();
@@ -562,10 +621,10 @@ function createFeed(deps = {}) {
     const range = buildRange(currentMs);
     const liveCacheControl = "no-store";
     const liveMessage = "Live scores from Football-Data.org.";
-    const respond = (entry, state, message, cacheControl, error) => ({
+    const respond = (entry, history, state, message, cacheControl, error) => ({
       payload: {
         state,
-        matches: entry.matches,
+        matches: mergeMatchLists(entry.matches, history?.matches ?? []),
         ...windowMeta,
         fetchedAt: new Date(entry.fetchedAt).toISOString(),
         message,
@@ -576,18 +635,23 @@ function createFeed(deps = {}) {
     });
     const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
     if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < maxCacheAge) {
-      return respond(cache, "live", liveMessage, liveCacheControl);
+      const history = await fetchHistory(currentMs);
+      return respond(cache, history, "live", liveMessage, liveCacheControl);
     }
     try {
-      const entry = await (inFlight ??= fetchUpstream(range).finally(() => {
-        inFlight = null;
-      }));
-      return respond(entry, "live", liveMessage, liveCacheControl);
+      const [entry, history] = await Promise.all([
+        inFlight ??= fetchUpstream(range).finally(() => {
+          inFlight = null;
+        }),
+        fetchHistory(currentMs)
+      ]);
+      return respond(entry, history, "live", liveMessage, liveCacheControl);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
       if (cache && cache.rangeKey === range.key) {
         return respond(
           cache,
+          historyCache,
           "cached",
           "The upstream feed is unavailable \u2014 showing the last successful update.",
           liveCacheControl,
@@ -1646,6 +1710,16 @@ app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 // src/server/vercel.ts
 var listener = getRequestListener(app.fetch);
 function handler(req, res) {
+  if (req.url) {
+    const parsed = new URL(req.url, "http://localhost");
+    const rewrittenPath = parsed.searchParams.get("__path");
+    if (rewrittenPath) {
+      parsed.searchParams.delete("__path");
+      const qs = parsed.searchParams.toString();
+      const normalized = rewrittenPath.startsWith("/") ? rewrittenPath : `/${rewrittenPath}`;
+      req.url = `/api${normalized}${qs ? `?${qs}` : ""}`;
+    }
+  }
   return listener(req, res);
 }
 export {

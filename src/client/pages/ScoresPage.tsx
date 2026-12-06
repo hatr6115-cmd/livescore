@@ -208,13 +208,22 @@ function FeaturedMatch({
       <span className="featured__teams">
         <span className="featured__team">
           <Crest team={match.home} />
-          <span>{match.home.name}</span>
+          <span className="featured__team-name">{match.home.name}</span>
+          {scored && (
+            <span className={`featured__team-score${live ? " is-live" : ""}`}>
+              {match.score.fullTime.home}
+            </span>
+          )}
         </span>
         <span className="featured__team">
           <Crest team={match.away} />
-          <span>{match.away.name}</span>
+          <span className="featured__team-name">{match.away.name}</span>
+          {scored && (
+            <span className={`featured__team-score${live ? " is-live" : ""}`}>
+              {match.score.fullTime.away}
+            </span>
+          )}
         </span>
-        <span className="featured__score">{scoreText(match)}</span>
       </span>
       <span className="featured__meta">
         {statusLabel(match)} · {formatDateTime(match.utcDate)}
@@ -625,10 +634,15 @@ export function ScoresPage() {
   }, [searchParams]);
 
   const today = payload?.today ?? localDateKey(Date.now());
-  const days = useMemo(
-    () => Array.from({ length: 7 }, (_, idx) => addDaysKey(today, idx - 2)),
-    [today],
-  );
+  const days = useMemo(() => {
+    const start = payload?.windowStart ?? addDaysKey(today, -21);
+    const end = payload?.windowEnd ?? addDaysKey(today, 4);
+    const list: string[] = [];
+    for (let d = start; d <= end && list.length < 35; d = addDaysKey(d, 1)) {
+      list.push(d);
+    }
+    return list;
+  }, [payload?.windowStart, payload?.windowEnd, today]);
   const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : today;
 
   const dayMatches = useMemo(() => {

@@ -134,6 +134,8 @@ export function MatchRow({
   const scored = hasScore(match);
   const upcoming = match.status === "SCHEDULED" || match.status === "TIMED";
   const label = `${match.home.name} ${scored ? scoreText(match) : "versus"} ${match.away.name}, ${statusText(match)}`;
+  const homeGoals = match.score.fullTime.home;
+  const awayGoals = match.score.fullTime.away;
 
   return (
     <div className={`match-row${live ? " match--live" : ""}${goalFlash ? " match--goal" : ""}`}>
@@ -149,11 +151,13 @@ export function MatchRow({
         <span className="team team--home">
           <Crest team={match.home} />
           <span className="team__name">{match.home.shortName}</span>
+          {scored && <span className={`team__score${live ? " is-live" : ""}`}>{homeGoals}</span>}
         </span>
-        <span className={`match__score${scored ? "" : " match__score--none"}`}>
-          {scoreText(match)}
+        <span className="match__sep" aria-hidden="true">
+          {scored ? "–" : "vs"}
         </span>
         <span className="team team--away">
+          {scored && <span className={`team__score${live ? " is-live" : ""}`}>{awayGoals}</span>}
           <Crest team={match.away} />
           <span className="team__name">{match.away.shortName}</span>
         </span>

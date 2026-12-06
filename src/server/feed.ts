@@ -18,11 +18,12 @@ const MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
 
 export const CACHE_TTL_MS = 8_000;
 export const FORCE_REFRESH_MIN_AGE_MS = 2_000;
-export const WINDOW_PAST_DAYS = 2;
+export const WINDOW_PAST_DAYS = 21;
 export const WINDOW_FUTURE_DAYS = 4;
 
 const UPSTREAM_PAST_DAYS = 3;
 const UPSTREAM_FUTURE_DAYS = 5;
+const HISTORY_CACHE_TTL_MS = 20 * 60_000;
 
 const VALID_STATUSES = new Set<MatchStatus>([
   "SCHEDULED",
@@ -239,6 +240,9 @@ export function createFeed(deps: FeedDependencies = {}) {
   let inFlight: Promise<CachedMatches> | null = null;
   let upstreamCalls = 0;
 
+  let historyCache: CachedMatches | null = null;
+  let historyInFlight: Promise<CachedMatches | null> | null = null;
+
   const detailCache = new Map<number, CachedDetail>();
   const detailInFlight = new Map<number, Promise<CachedDetail>>();
   const h2hCache = new Map<number, CachedH2H>();
@@ -251,9 +255,25 @@ export function createFeed(deps: FeedDependencies = {}) {
     return { dateFrom, dateTo, key: `${dateFrom}..${dateTo}` };
   }
 
-  async function fetchUpstream(range: { dateFrom: string; dateTo: string; key: string }): Promise<CachedMatches> {
+  function buildHistoryRanges(utcMs: number) {
+    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
+    // Split into two 10-day windows to respect Football-Data.org's 10-day span cap
+    const r1From = addDaysKey(todayUtc, -13);
+    const r1To = addDaysKey(todayUtc, -4);
+    const r2From = addDaysKey(todayUtc, -22);
+    const r2To = addDaysKey(todayUtc, -14);
+    return {
+      key: `${r2From}..${r1To}`,
+      windows: [
+        { dateFrom: r1From, dateTo: r1To },
+        { dateFrom: r2From, dateTo: r2To },
+      ],
+    };
+  }
+
+  async function fetchWindow(dateFrom: string, dateTo: string): Promise<MatchItem[]> {
     upstreamCalls++;
-    const url = `${MATCHES_ENDPOINT}?dateFrom=${range.dateFrom}&dateTo=${range.dateTo}&competitions=${COMPETITION_CODES.join(",")}`;
+    const url = `${MATCHES_ENDPOINT}?dateFrom=${dateFrom}&dateTo=${dateTo}&competitions=${COMPETITION_CODES.join(",")}`;
     const res = await fetchImpl(url, {
       headers: {
         "X-Auth-Token": token ?? "",
@@ -271,13 +291,61 @@ export function createFeed(deps: FeedDependencies = {}) {
       throw new Error("Football-Data.org returned an unexpected payload");
     }
 
+    return body.matches.map(normalizeMatch).filter((m): m is MatchItem => m !== null);
+  }
+
+  async function fetchHistory(utcMs: number): Promise<CachedMatches | null> {
+    const { key, windows } = buildHistoryRanges(utcMs);
+    if (historyCache && historyCache.rangeKey === key && utcMs - historyCache.fetchedAt < HISTORY_CACHE_TTL_MS) {
+      return historyCache;
+    }
+
+    if (historyInFlight) return historyInFlight;
+
+    historyInFlight = (async () => {
+      try {
+        const settled = await Promise.allSettled(
+          windows.map((w) => fetchWindow(w.dateFrom, w.dateTo)),
+        );
+        const collected: MatchItem[] = [];
+        for (const r of settled) {
+          if (r.status === "fulfilled") collected.push(...r.value);
+        }
+        if (collected.length === 0) return historyCache;
+        const entry: CachedMatches = {
+          matches: collected,
+          fetchedAt: now(),
+          rangeKey: key,
+        };
+        historyCache = entry;
+        return entry;
+      } catch {
+        return historyCache;
+      } finally {
+        historyInFlight = null;
+      }
+    })();
+
+    return historyInFlight;
+  }
+
+  async function fetchUpstream(range: { dateFrom: string; dateTo: string; key: string }): Promise<CachedMatches> {
+    const matches = await fetchWindow(range.dateFrom, range.dateTo);
     const entry: CachedMatches = {
-      matches: body.matches.map(normalizeMatch).filter((m): m is MatchItem => m !== null),
+      matches,
       fetchedAt: now(),
       rangeKey: range.key,
     };
     cache = entry;
     return entry;
+  }
+
+  function mergeMatchLists(primary: MatchItem[], history: MatchItem[]): MatchItem[] {
+    if (history.length === 0) return primary;
+    const byId = new Map<number, MatchItem>();
+    for (const m of history) byId.set(m.id, m);
+    for (const m of primary) byId.set(m.id, m);
+    return Array.from(byId.values());
   }
 
   async function getMatches(tzOffsetMinutes: number, forceFresh = false): Promise<FeedResponse> {
@@ -307,6 +375,7 @@ export function createFeed(deps: FeedDependencies = {}) {
 
     const respond = (
       entry: CachedMatches,
+      history: CachedMatches | null,
       state: "live" | "cached",
       message: string,
       cacheControl: string,
@@ -314,7 +383,7 @@ export function createFeed(deps: FeedDependencies = {}) {
     ): FeedResponse => ({
       payload: {
         state,
-        matches: entry.matches,
+        matches: mergeMatchLists(entry.matches, history?.matches ?? []),
         ...windowMeta,
         fetchedAt: new Date(entry.fetchedAt).toISOString(),
         message,
@@ -326,19 +395,24 @@ export function createFeed(deps: FeedDependencies = {}) {
 
     const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
     if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < maxCacheAge) {
-      return respond(cache, "live", liveMessage, liveCacheControl);
+      const history = await fetchHistory(currentMs);
+      return respond(cache, history, "live", liveMessage, liveCacheControl);
     }
 
     try {
-      const entry = await (inFlight ??= fetchUpstream(range).finally(() => {
-        inFlight = null;
-      }));
-      return respond(entry, "live", liveMessage, liveCacheControl);
+      const [entry, history] = await Promise.all([
+        (inFlight ??= fetchUpstream(range).finally(() => {
+          inFlight = null;
+        })),
+        fetchHistory(currentMs),
+      ]);
+      return respond(entry, history, "live", liveMessage, liveCacheControl);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
       if (cache && cache.rangeKey === range.key) {
         return respond(
           cache,
+          historyCache,
           "cached",
           "The upstream feed is unavailable — showing the last successful update.",
           liveCacheControl,

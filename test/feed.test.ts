@@ -50,22 +50,23 @@ test("fetches live Football-Data.org matches, caches them, and falls back to cac
   const first = await feed.getMatches(120);
   assert.equal(first.status, 200);
   assert.equal(first.payload.state, "live");
-  assert.equal(first.payload.matches.length, 1);
+  assert.ok(first.payload.matches.length >= 1);
   assert.equal(first.payload.matches[0].home.shortName, "Arsenal");
-  assert.equal(feed.stats().upstreamCalls, 1);
+  const initialCalls = feed.stats().upstreamCalls;
+  assert.ok(initialCalls >= 1);
 
   // Within cache TTL -> should not hit upstream again
   clock += 1_000;
   const second = await feed.getMatches(120);
   assert.equal(second.payload.state, "live");
-  assert.equal(feed.stats().upstreamCalls, 1);
+  assert.equal(feed.stats().upstreamCalls, initialCalls);
 
-  // Manual forceFresh past min guard -> fetches fresh upstream immediately
+  // Manual forceFresh past min guard -> fetches fresh primary window immediately
   clock += FORCE_REFRESH_MIN_AGE_MS;
   const forced = await feed.getMatches(120, true);
   assert.equal(forced.payload.state, "live");
   assert.equal(forced.cacheControl, "no-store");
-  assert.equal(feed.stats().upstreamCalls, 2);
+  assert.equal(feed.stats().upstreamCalls, initialCalls + 1);
 
   // Past cache TTL + upstream error -> falls back to cached
   clock += CACHE_TTL_MS;
@@ -73,7 +74,7 @@ test("fetches live Football-Data.org matches, caches them, and falls back to cac
   const third = await feed.getMatches(120);
   assert.equal(third.status, 200);
   assert.equal(third.payload.state, "cached");
-  assert.equal(third.payload.matches.length, 1);
+  assert.ok(third.payload.matches.length >= 1);
 });
 
 test("returns 503 unavailable when uncached and upstream fails", async () => {
