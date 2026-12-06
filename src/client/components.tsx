@@ -339,7 +339,7 @@ export function Modal({
           <h2 id={titleId}>{title}</h2>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn modal__close"
             onClick={onClose}
             aria-label="Close dialog"
           >
