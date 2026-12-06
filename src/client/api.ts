@@ -1,5 +1,6 @@
 import { addDaysKey, dateKeyAtOffset, localOffsetMinutes } from "../shared/dates";
 import type {
+  ChatPayload,
   ClubDetailPayload,
   CompetitionCode,
   HeadToHeadPayload,
@@ -274,5 +275,45 @@ export async function fetchStreams(
       message: "Live streams are unavailable right now.",
       error: `The Eddysports API returned an unexpected response (HTTP ${res.status}).`,
     };
+  }
+}
+
+export async function fetchChatMessages(
+  room: string,
+  signal?: AbortSignal,
+): Promise<ChatPayload> {
+  try {
+    const res = await fetch(`/api/chat?room=${encodeURIComponent(room)}`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const body = (await res.json()) as ChatPayload;
+    if (!body || !Array.isArray(body.messages)) {
+      return { room, messages: [], persistence: "memory" };
+    }
+    return body;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { room, messages: [], persistence: "memory" };
+  }
+}
+
+export async function postChatMessage(
+  room: string,
+  author: string,
+  text: string,
+): Promise<ChatPayload | null> {
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ room, author, text }),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as ChatPayload;
+    return body && Array.isArray(body.messages) ? body : null;
+  } catch {
+    return null;
   }
 }

@@ -248,6 +248,20 @@ export interface StreamsPayload {
   error?: string;
 }
 
+export interface ChatMessage {
+  id: string;
+  room: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ChatPayload {
+  room: string;
+  messages: ChatMessage[];
+  persistence: "kv" | "memory";
+}
+
 export function isLive(status: MatchStatus): boolean {
   return status === "IN_PLAY" || status === "PAUSED";
 }

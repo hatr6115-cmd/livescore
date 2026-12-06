@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { trimTrailingSlash } from "hono/trailing-slash";
 import { COMPETITION_CODES, isCompetitionCode } from "../shared/competitions";
+import { createChat, sanitizeRoomId } from "./chat";
 import { createFeed } from "./feed";
 import { createScorers } from "./scorers";
 import { createStandings } from "./standings";
@@ -14,6 +15,7 @@ const scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 const teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
 const videos = createVideosFeed();
 const streams = createStreams({ apiKey: process.env.RAPIDAPI_KEY });
+const chat = createChat();
 
 function parseTzOffset(raw: string | undefined): number {
   const num = Number(raw);
@@ -85,6 +87,35 @@ const api = new Hono()
     const fresh = c.req.query("fresh") === "1";
     const { payload, status, cacheControl } = await streams.getStreams(fresh);
     return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/chat", async (c) => {
+    const room = sanitizeRoomId(c.req.query("room"));
+    if (!room) {
+      return c.json({ error: "Invalid chat room" }, 400);
+    }
+    const payload = await chat.getMessages(room);
+    return c.json(payload, 200, { "Cache-Control": "no-store" });
+  })
+  .post("/chat", async (c) => {
+    let body: { room?: string; author?: unknown; text?: unknown };
+    try {
+      body = (await c.req.json()) as { room?: string; author?: unknown; text?: unknown };
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const room = sanitizeRoomId(body.room);
+    if (!room) {
+      return c.json({ error: "Invalid chat room" }, 400);
+    }
+    const result = await chat.postMessage({
+      room,
+      author: body.author,
+      text: body.text,
+    });
+    if ("error" in result) {
+      return c.json({ error: result.error }, 400);
+    }
+    return c.json(result.payload, 201, { "Cache-Control": "no-store" });
   });
 
 export const app = new Hono();

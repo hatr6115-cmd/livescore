@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { StreamMatch } from "../shared/types";
 import { Modal } from "./components";
 import { formatDateTime } from "./format";
+import { MatchChat } from "./MatchChat";
 import {
   attachPlayback,
   detachPlayback,
@@ -137,45 +138,53 @@ export function StreamPlayerModal({
       title={`${match.home.name} ${scoreLine} ${match.away.name}`}
       onClose={onClose}
       wide
+      className="modal--stream"
     >
-      <div className="stream-modal">
-        <div className="stream-modal__meta">
-          <span className="muted">{match.leagueName}</span>
-          {match.status === "live" ? (
-            <span className="tag tag--live">
-              {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
-            </span>
+      <div className="stream-layout">
+        <div className="stream-modal">
+          <div className="stream-modal__meta">
+            <span className="muted">{match.leagueName}</span>
+            {match.status === "live" ? (
+              <span className="tag tag--live">
+                {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
+              </span>
+            ) : (
+              <span className="tag">{formatDateTime(match.matchTime)}</span>
+            )}
+          </div>
+
+          {hasServers ? (
+            <>
+              <div className="player stream-player" ref={slotRef} />
+              {createPortal(overlays, getPlaybackHost())}
+              <div className="stream-toolbar">
+                <button type="button" className="btn btn--ghost btn--sm" onClick={handleCopyLink}>
+                  {copiedLink ? "✓ Link copied" : "Share link"}
+                </button>
+                {pipSupported && (
+                  <button
+                    type="button"
+                    className={`btn btn--ghost btn--sm${playback.pip ? " is-active-outline" : ""}`}
+                    onClick={togglePlaybackPip}
+                    disabled={!current || playback.error}
+                  >
+                    {playback.pip ? "Exit Picture-in-Picture" : "Picture-in-Picture"}
+                  </button>
+                )}
+              </div>
+            </>
           ) : (
-            <span className="tag">{formatDateTime(match.matchTime)}</span>
+            <div className="empty">
+              <h3>Stream links not live yet</h3>
+              <p>Links usually appear close to kickoff ({formatDateTime(match.matchTime)}).</p>
+            </div>
           )}
         </div>
 
-        {hasServers ? (
-          <>
-            <div className="player stream-player" ref={slotRef} />
-            {createPortal(overlays, getPlaybackHost())}
-            <div className="stream-toolbar">
-              <button type="button" className="btn btn--ghost btn--sm" onClick={handleCopyLink}>
-                {copiedLink ? "✓ Link copied" : "Share link"}
-              </button>
-              {pipSupported && (
-                <button
-                  type="button"
-                  className={`btn btn--ghost btn--sm${playback.pip ? " is-active-outline" : ""}`}
-                  onClick={togglePlaybackPip}
-                  disabled={!current || playback.error}
-                >
-                  {playback.pip ? "Exit Picture-in-Picture" : "Picture-in-Picture"}
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="empty">
-            <h3>Stream links not live yet</h3>
-            <p>Links usually appear close to kickoff ({formatDateTime(match.matchTime)}).</p>
-          </div>
-        )}
+        <MatchChat
+          room={match.id}
+          matchLabel={`${match.home.name} vs ${match.away.name}`}
+        />
       </div>
     </Modal>
   );

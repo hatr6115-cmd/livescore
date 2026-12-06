@@ -199,11 +199,13 @@ export function Modal({
   title,
   onClose,
   wide = false,
+  className = "",
   children,
 }: {
   title: string;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -262,7 +264,7 @@ export function Modal({
       }}
     >
       <div
-        className={`modal${wide ? " modal--wide" : ""}`}
+        className={`modal${wide ? " modal--wide" : ""}${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
