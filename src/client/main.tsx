@@ -7,6 +7,7 @@ import "@fontsource/inter/latin-600.css";
 import "@fontsource/barlow-condensed/latin-600.css";
 import "@fontsource/barlow-condensed/latin-700.css";
 import "./styles.css";
+import "./theme.css";
 import { App } from "./App";
 
 const rootEl = document.getElementById("root");
