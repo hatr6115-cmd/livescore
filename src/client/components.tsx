@@ -51,21 +51,24 @@ export function Header() {
           </span>
           <span className="logo__text">Eddysports</span>
         </Link>
+        <nav className="site-nav" aria-label="Primary">
+          <NavLink to="/watch" className={navClass}>
+            Watch
+          </NavLink>
+          <NavLink to="/" end className={navClass}>
+            Scores
+          </NavLink>
+          <NavLink to="/table" className={navClass}>
+            Table
+          </NavLink>
+          <NavLink to="/updates" className={navClass}>
+            Updates
+          </NavLink>
+          <NavLink to="/leagues" className={navClass}>
+            Leagues
+          </NavLink>
+        </nav>
         <div className="site-header__right">
-          <nav className="site-nav" aria-label="Primary">
-            <NavLink to="/" end className={navClass}>
-              Scores
-            </NavLink>
-            <NavLink to="/table" className={navClass}>
-              Table
-            </NavLink>
-            <NavLink to="/watch" className={navClass}>
-              Watch
-            </NavLink>
-            <NavLink to="/leagues" className={navClass}>
-              Leagues
-            </NavLink>
-          </nav>
           {installPrompt && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={handleInstall}>
               Install

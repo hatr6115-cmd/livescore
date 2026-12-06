@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  COMPETITIONS,
   COMPETITION_BY_CODE,
   isCompetitionCode,
+  LEAGUE_FILTER_ORDER,
 } from "../../shared/competitions";
 import {
   type CompetitionCode,
@@ -23,6 +23,31 @@ import { Crest, SkeletonList, useDocumentTitle } from "../components";
 import { useFollowedClubs } from "../favorites";
 
 const POLL_INTERVAL_MS = 60_000;
+
+type TableScope = CompetitionCode | "ALL";
+
+const SCOPE_TABS: { code: TableScope; label: string }[] = [
+  { code: "ALL", label: "All leagues" },
+  ...LEAGUE_FILTER_ORDER.map((code) => ({ code, label: COMPETITION_BY_CODE[code].shortName })),
+];
+
+function TableLegend({ code }: { code: CompetitionCode }) {
+  const comp = COMPETITION_BY_CODE[code];
+  return (
+    <div className="table-legend">
+      <p className="muted table-note">{comp.tableNote}</p>
+      <div className="legend-keys" aria-hidden="true">
+        <span className="legend-key legend-key--ucl">
+          {comp.code === "CL" ? "Round of 16" : "Champions League"}
+        </span>
+        {comp.playoffRange && <span className="legend-key legend-key--playoff">Play-off</span>}
+        <span className="legend-key legend-key--rel">
+          {comp.code === "CL" ? "Eliminated" : "Relegation"}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function rowZoneClass(code: CompetitionCode, position: number): string {
   const comp = COMPETITION_BY_CODE[code];
@@ -298,8 +323,8 @@ export function TablePage() {
   const initialParam = searchParams.get("competition")?.toUpperCase() ?? "";
   const initialView = searchParams.get("view") === "scorers" ? "scorers" : "standings";
 
-  const [competition, setCompetition] = useState<CompetitionCode>(
-    isCompetitionCode(initialParam) ? initialParam : "PL",
+  const [competition, setCompetition] = useState<TableScope>(
+    initialParam === "ALL" ? "ALL" : isCompetitionCode(initialParam) ? initialParam : "PL",
   );
   const [viewMode, setViewMode] = useState<"standings" | "scorers">(initialView);
   const [payload, setPayload] = useState<StandingsPayload | null>(null);
@@ -316,8 +341,10 @@ export function TablePage() {
 
   useEffect(() => {
     const param = searchParams.get("competition")?.toUpperCase() ?? "";
-    if (isCompetitionCode(param) && param !== competition) {
-      setCompetition(param);
+    const next: TableScope | null =
+      param === "ALL" ? "ALL" : isCompetitionCode(param) ? param : null;
+    if (next && next !== competition) {
+      setCompetition(next);
     }
     const viewParam = searchParams.get("view") === "scorers" ? "scorers" : "standings";
     if (viewParam !== viewMode) {
@@ -345,7 +372,7 @@ export function TablePage() {
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    } else {
+    } else if (competition !== "ALL") {
       setScorersLoading(true);
       fetchScorers(competition, controller.signal, fresh)
         .then((next) => {
@@ -365,7 +392,7 @@ export function TablePage() {
     return () => clearInterval(timer);
   }, [reload]);
 
-  const selectCompetition = (code: CompetitionCode) => {
+  const selectCompetition = (code: TableScope) => {
     setCompetition(code);
     setClubFilter("");
     setSearchParams(viewMode === "scorers" ? { competition: code, view: "scorers" } : { competition: code });
@@ -377,14 +404,25 @@ export function TablePage() {
     setSearchParams(mode === "scorers" ? { competition, view: "scorers" } : { competition });
   };
 
-  const currentComp = useMemo(
-    () => COMPETITIONS.find((c) => c.code === competition) ?? COMPETITIONS[0],
-    [competition],
+  const isAll = competition === "ALL";
+  const scopeName = isAll ? "All leagues" : COMPETITION_BY_CODE[competition].name;
+  const activeTable = isAll
+    ? null
+    : (payload?.tables.find((t) => t.competition === competition) ?? null);
+  const allTables = useMemo(
+    () =>
+      isAll && payload
+        ? LEAGUE_FILTER_ORDER.flatMap((code) => payload.tables.filter((t) => t.competition === code))
+        : [],
+    [isAll, payload],
   );
-  const activeTable = payload?.tables.find((t) => t.competition === competition) ?? null;
+  const standingsReady = isAll ? allTables.length > 0 : activeTable !== null;
   const activeScorers =
-    scorersPayload && scorersPayload.competition === competition ? scorersPayload.scorers : null;
-  const activeStatePayload = viewMode === "standings" ? payload : scorersPayload;
+    !isAll && scorersPayload && scorersPayload.competition === competition
+      ? scorersPayload.scorers
+      : null;
+  const activeStatePayload =
+    viewMode === "standings" ? payload : isAll ? null : scorersPayload;
   const activeBusy = viewMode === "standings" ? loading : scorersLoading;
 
   return (
@@ -417,15 +455,15 @@ export function TablePage() {
       </div>
 
       <div className="tabs table-tabs" role="group" aria-label="Choose a competition">
-        {COMPETITIONS.map((comp) => (
+        {SCOPE_TABS.map((tab) => (
           <button
-            key={comp.code}
+            key={tab.code}
             type="button"
-            className={`tab${comp.code === competition ? " is-active" : ""}`}
-            aria-pressed={comp.code === competition}
-            onClick={() => selectCompetition(comp.code)}
+            className={`tab${tab.code === competition ? " is-active" : ""}`}
+            aria-pressed={tab.code === competition}
+            onClick={() => selectCompetition(tab.code)}
           >
-            {comp.shortName}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -459,12 +497,12 @@ export function TablePage() {
       ) : null}
 
       {viewMode === "standings" ? (
-        loading && !activeTable ? (
+        loading && !standingsReady ? (
           <SkeletonList rows={10} />
-        ) : activeTable ? (
+        ) : standingsReady ? (
           <>
             <div className="table-header-row">
-              <h2 className="table-title">{currentComp.name}</h2>
+              <h2 className="table-title">{scopeName}</h2>
               <div className="table-actions">
                 <div className="search-box search-box--compact">
                   <label className="sr-only" htmlFor="club-filter">
@@ -500,37 +538,48 @@ export function TablePage() {
               </div>
             </div>
 
-            <StandingsTable
-              table={activeTable}
-              feedMatches={feedPayload?.matches ?? []}
-              clubFilter={clubFilter}
-              isClubFollowed={isClubFollowed}
-              onToggleFollowClub={toggleFollowClub}
-              onSelectClub={setSelectedClub}
-            />
-
-            <div className="table-legend">
-              <p className="muted table-note">{currentComp.tableNote}</p>
-              <div className="legend-keys" aria-hidden="true">
-                <span className="legend-key legend-key--ucl">
-                  {currentComp.code === "CL" ? "Round of 16" : "Champions League"}
-                </span>
-                {currentComp.playoffRange && (
-                  <span className="legend-key legend-key--playoff">Play-off</span>
-                )}
-                <span className="legend-key legend-key--rel">
-                  {currentComp.code === "CL" ? "Eliminated" : "Relegation"}
-                </span>
-              </div>
-            </div>
+            {isAll ? (
+              allTables.map((table) => (
+                <section key={table.competition} className="league-block">
+                  <h3 className="league-block__title">
+                    {COMPETITION_BY_CODE[table.competition].name}
+                  </h3>
+                  <StandingsTable
+                    table={table}
+                    feedMatches={feedPayload?.matches ?? []}
+                    clubFilter={clubFilter}
+                    isClubFollowed={isClubFollowed}
+                    onToggleFollowClub={toggleFollowClub}
+                    onSelectClub={setSelectedClub}
+                  />
+                  <TableLegend code={table.competition} />
+                </section>
+              ))
+            ) : activeTable ? (
+              <>
+                <StandingsTable
+                  table={activeTable}
+                  feedMatches={feedPayload?.matches ?? []}
+                  clubFilter={clubFilter}
+                  isClubFollowed={isClubFollowed}
+                  onToggleFollowClub={toggleFollowClub}
+                  onSelectClub={setSelectedClub}
+                />
+                <TableLegend code={activeTable.competition} />
+              </>
+            ) : null}
           </>
         ) : null
+      ) : isAll ? (
+        <div className="notice">
+          <p>Pick a league to see its top scorers.</p>
+        </div>
       ) : scorersLoading && !activeScorers ? (
         <SkeletonList rows={8} />
       ) : activeScorers ? (
         <>
           <div className="table-header-row">
-            <h2 className="table-title">{currentComp.name} · Top Scorers</h2>
+            <h2 className="table-title">{scopeName} · Top Scorers</h2>
             <div className="table-actions">
               <div className="search-box search-box--compact">
                 <label className="sr-only" htmlFor="scorer-filter">
@@ -577,7 +626,7 @@ export function TablePage() {
       {selectedClub && (
         <ClubModal
           team={selectedClub}
-          competition={competition}
+          competition={isAll ? undefined : competition}
           feedMatches={feedPayload?.matches ?? []}
           followed={isClubFollowed(selectedClub)}
           onToggleFollow={toggleFollowClub}

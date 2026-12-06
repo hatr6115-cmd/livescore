@@ -126,9 +126,7 @@ function StreamCard({
 
       <div className="stream-card__foot">
         <span className="muted">
-          {match.servers.length > 0
-            ? `${match.servers.length} ${match.servers.length === 1 ? "server" : "servers"}`
-            : "Links near kickoff"}
+          {match.servers.length > 0 ? "Stream ready" : "Links near kickoff"}
         </span>
         <span className="stream-card__cta">
           {match.servers.length > 0 ? "▶ Watch" : "Details"}
@@ -428,8 +426,8 @@ export function WatchPage() {
           {streamsPayload?.state === "unavailable" || streamsPayload?.state === "unconfigured" ? (
             <div className="notice notice--error" role="alert">
               <div>
-                <strong>{streamsPayload.message}</strong>
-                {streamsPayload.error && <p>{streamsPayload.error}</p>}
+                <strong>Watch is unavailable right now.</strong>
+                <p>Streams will come back shortly. Try again in a moment.</p>
               </div>
               <button
                 type="button"

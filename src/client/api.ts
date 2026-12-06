@@ -86,15 +86,21 @@ export function unavailableStandings(error: string): StandingsPayload {
 }
 
 export async function fetchStandings(
-  competition: CompetitionCode,
+  competition: CompetitionCode | "ALL",
   signal?: AbortSignal,
   fresh = false,
 ): Promise<StandingsPayload> {
-  const suffix = fresh ? `&fresh=1&_=${Date.now()}` : "";
+  const params = new URLSearchParams();
+  if (competition !== "ALL") params.set("competition", competition);
+  if (fresh) {
+    params.set("fresh", "1");
+    params.set("_", String(Date.now()));
+  }
+  const query = params.toString();
   let res: Response;
   try {
     res = await fetch(
-      `/api/standings?competition=${encodeURIComponent(competition)}${suffix}`,
+      `/api/standings${query ? `?${query}` : ""}`,
       {
         signal,
         cache: "no-store",
