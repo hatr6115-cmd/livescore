@@ -90,3 +90,6 @@ export const COMPETITION_BY_CODE: Record<CompetitionCode, Competition> = Object.
 export function isCompetitionCode(value: string): value is CompetitionCode {
   return (COMPETITION_CODES as string[]).includes(value);
 }
+
+// Order used by the league filter chips on Scores and Table. Champions League goes last.
+export const LEAGUE_FILTER_ORDER: CompetitionCode[] = ["PL", "PD", "SA", "BL1", "FL1", "CL"];

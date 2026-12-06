@@ -15,6 +15,7 @@ import { Footer, Header, LiveTicker } from "./components";
 import { LeaguesPage } from "./pages/LeaguesPage";
 import { ScoresPage } from "./pages/ScoresPage";
 import { TablePage } from "./pages/TablePage";
+import { UpdatesPage } from "./pages/UpdatesPage";
 import { WatchPage } from "./pages/WatchPage";
 
 interface FeedContextValue {
@@ -126,6 +127,7 @@ function Shell() {
         <Routes>
           <Route path="/" element={<ScoresPage />} />
           <Route path="/watch" element={<WatchPage />} />
+          <Route path="/updates" element={<UpdatesPage />} />
           <Route path="/leagues" element={<LeaguesPage />} />
           <Route path="/table" element={<TablePage />} />
           <Route path="*" element={<NotFoundPage />} />

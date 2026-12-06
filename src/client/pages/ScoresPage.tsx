@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  COMPETITIONS,
   COMPETITION_BY_CODE,
   isCompetitionCode,
+  LEAGUE_FILTER_ORDER,
 } from "../../shared/competitions";
 import { addDaysKey } from "../../shared/dates";
 import {
@@ -40,7 +40,6 @@ import {
   scoreText,
   stageLabel,
   statusLabel,
-  statusText,
   timeZoneName,
 } from "../format";
 
@@ -176,50 +175,6 @@ function FeedNotice({
         {loading ? "Refreshing…" : "Refresh"}
       </button>
     </div>
-  );
-}
-
-function FeaturedMatch({
-  match,
-  demo,
-  onOpen,
-}: {
-  match: MatchItem;
-  demo: boolean;
-  onOpen: (match: MatchItem) => void;
-}) {
-  const live = isLive(match.status);
-  const scored = hasScore(match);
-  const label = `Featured match: ${match.home.name} ${scored ? scoreText(match) : "versus"} ${match.away.name}, ${statusText(match)}`;
-
-  return (
-    <button
-      type="button"
-      className={`featured${live ? " featured--live" : ""}`}
-      onClick={() => onOpen(match)}
-      aria-label={label}
-    >
-      <span className="featured__top">
-        <span className="tag tag--amber">Featured</span>
-        {demo && <span className="tag">Sample match</span>}
-        {live && <span className="tag tag--live">Live</span>}
-      </span>
-      <span className="featured__comp">{COMPETITION_BY_CODE[match.competition]?.name}</span>
-      <span className="featured__teams">
-        <span className="featured__team">
-          <Crest team={match.home} />
-          <span>{match.home.name}</span>
-        </span>
-        <span className="featured__team">
-          <Crest team={match.away} />
-          <span>{match.away.name}</span>
-        </span>
-        <span className="featured__score">{scoreText(match)}</span>
-      </span>
-      <span className="featured__meta">
-        {statusLabel(match)} · {formatDateTime(match.utcDate)}
-      </span>
-    </button>
   );
 }
 
@@ -494,7 +449,7 @@ function MatchDetailModal({
               className="btn btn--sm"
               onClick={() => onWatchStream(matchingStream)}
             >
-              ▶ Watch stream ({matchingStream.servers.length} servers)
+              ▶ Watch stream
             </button>
           )}
           <button
@@ -696,7 +651,7 @@ export function ScoresPage() {
         ? visibleMatches.filter((m) => !excludedIds.has(m.id))
         : visibleMatches;
 
-    return COMPETITIONS.map((comp) => ({
+    return LEAGUE_FILTER_ORDER.map((code) => COMPETITION_BY_CODE[code]).map((comp) => ({
       comp,
       matches: remaining.filter((m) => m.competition === comp.code),
     })).filter((g) => g.matches.length > 0);
@@ -739,13 +694,6 @@ export function ScoresPage() {
     [compFiltered, followedClubs],
   );
 
-  const featured = useMemo(() => {
-    const sorted = [...compFiltered].sort(
-      (a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate),
-    );
-    return sorted.find((m) => isLive(m.status)) ?? sorted[0] ?? null;
-  }, [compFiltered]);
-
   const isInitialLoading = !payload && loading;
   const isUnavailable = payload?.state === "unavailable";
   const hasFilters =
@@ -768,26 +716,10 @@ export function ScoresPage() {
 
   return (
     <>
-      <section className="hero">
-        <div className="hero__bg" aria-hidden="true" />
-        <div className="hero__content">
-          <div className="hero__copy">
-            <p className="eyebrow">Six competitions · one matchday view</p>
-            <h1>Every kickoff, one Eddysports.</h1>
-            <p className="lede">
-              Scores, fixtures and official highlights from the Premier League, Champions
-              League, LaLiga, Serie A, Bundesliga and Ligue 1.
-            </p>
-          </div>
-          {featured && (
-            <FeaturedMatch
-              match={featured}
-              demo={payload?.state === "demo"}
-              onOpen={openMatch}
-            />
-          )}
-        </div>
-      </section>
+      <div className="container scores-title">
+        <h1>Scores</h1>
+        <p className="muted">{sourceLabel(payload?.state ?? "live", payload?.fetchedAt ?? null)}</p>
+      </div>
 
       <div className="container">
         <FeedNotice payload={payload} loading={loading} onReload={() => reload(true)} />
@@ -868,15 +800,15 @@ export function ScoresPage() {
                 >
                   All leagues
                 </button>
-                {COMPETITIONS.map((comp) => (
+                {LEAGUE_FILTER_ORDER.map((code) => (
                   <button
-                    key={comp.code}
+                    key={code}
                     type="button"
-                    className={`chip${competition === comp.code ? " is-active" : ""}`}
-                    aria-pressed={competition === comp.code}
-                    onClick={() => setCompetition(comp.code)}
+                    className={`chip${competition === code ? " is-active" : ""}`}
+                    aria-pressed={competition === code}
+                    onClick={() => setCompetition(code)}
                   >
-                    {comp.shortName}
+                    {COMPETITION_BY_CODE[code].shortName}
                   </button>
                 ))}
               </div>
