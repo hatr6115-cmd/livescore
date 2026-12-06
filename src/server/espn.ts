@@ -5,9 +5,11 @@ import type {
   MatchGoal,
   MatchInjury,
   MatchItem,
+  MatchStatus,
   MatchSubstitution,
   TeamLineup,
 } from "../shared/types";
+import { addDaysKey } from "../shared/dates";
 import { numOrNull } from "./normalizers";
 
 const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer";
@@ -23,6 +25,7 @@ const COMP_TO_ESPN_LEAGUE: Record<CompetitionCode, string> = {
 
 interface EspnCompetitor {
   homeAway?: "home" | "away";
+  score?: unknown;
   team?: {
     id?: string;
     name?: string;
@@ -36,8 +39,14 @@ interface EspnCompetitor {
 interface EspnEvent {
   id?: string;
   date?: string;
+  status?: {
+    clock?: unknown;
+    displayClock?: string;
+    type?: { name?: string; state?: string; completed?: boolean };
+  };
   competitions?: Array<{
     competitors?: EspnCompetitor[];
+    venue?: { fullName?: string | null } | null;
   }>;
 }
 
@@ -488,7 +497,92 @@ export function createEspnEnricher(fetchImpl: typeof fetch = fetch, now: () => n
     }
   }
 
-  return { findMatchExtras };
+  function normalizeEspnStatus(ev: EspnEvent): { status: MatchStatus; minute: number | null } {
+    const state = ev.status?.type?.state;
+    const typeName = ev.status?.type?.name ?? "";
+    const clock = parseClockMinute(ev.status?.displayClock);
+    if (typeName === "STATUS_HALFTIME") return { status: "PAUSED", minute: clock ?? 45 };
+    if (state === "in") return { status: "IN_PLAY", minute: clock };
+    if (state === "post" || ev.status?.type?.completed) return { status: "FINISHED", minute: null };
+    if (typeName.includes("POSTPONED")) return { status: "POSTPONED", minute: null };
+    if (typeName.includes("CANCEL")) return { status: "CANCELLED", minute: null };
+    return { status: "SCHEDULED", minute: null };
+  }
+
+  async function fetchScoreboardFeed(utcMs: number): Promise<MatchItem[]> {
+    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
+    const dayKeys = [
+      addDaysKey(todayUtc, -3),
+      addDaysKey(todayUtc, -2),
+      addDaysKey(todayUtc, -1),
+      todayUtc,
+      addDaysKey(todayUtc, 1),
+      addDaysKey(todayUtc, 2),
+    ].map((d) => d.replace(/-/g, ""));
+
+    const entries = Object.entries(COMP_TO_ESPN_LEAGUE) as Array<[CompetitionCode, string]>;
+    const tasks: Array<Promise<{ code: CompetitionCode; events: EspnEvent[] }>> = [];
+    for (const [code, league] of entries) {
+      for (const dk of dayKeys) {
+        tasks.push(
+          getScoreboard(league, dk)
+            .then((events) => ({ code, events }))
+            .catch(() => ({ code, events: [] })),
+        );
+      }
+    }
+
+    const results = await Promise.all(tasks);
+    const byId = new Map<number, MatchItem>();
+
+    for (const { code, events } of results) {
+      for (const ev of events) {
+        const comp = ev.competitions?.[0];
+        const home = comp?.competitors?.find((c) => c.homeAway === "home");
+        const away = comp?.competitors?.find((c) => c.homeAway === "away");
+        const idNum = numOrNull(ev.id);
+        if (!idNum || !home?.team || !away?.team || !ev.date) continue;
+
+        const { status, minute } = normalizeEspnStatus(ev);
+        const hScore = status === "SCHEDULED" ? null : numOrNull(home.score);
+        const aScore = status === "SCHEDULED" ? null : numOrNull(away.score);
+
+        const makeTeam = (t: NonNullable<EspnCompetitor["team"]>) => {
+          const name = t.displayName?.trim() || t.name?.trim() || "Club";
+          const shortName = t.shortDisplayName?.trim() || name;
+          return {
+            id: numOrNull(t.id),
+            name,
+            shortName,
+            initials: (t.abbreviation?.trim() || shortName.slice(0, 3)).toUpperCase(),
+            crest: t.logo || null,
+          };
+        };
+
+        byId.set(idNum, {
+          id: idNum,
+          competition: code,
+          utcDate: ev.date,
+          status,
+          minute,
+          matchday: null,
+          stage: "REGULAR_SEASON",
+          group: null,
+          venue: comp?.venue?.fullName?.trim() || null,
+          home: makeTeam(home.team),
+          away: makeTeam(away.team),
+          score: {
+            fullTime: { home: hScore, away: aScore },
+            halfTime: null,
+          },
+        });
+      }
+    }
+
+    return Array.from(byId.values());
+  }
+
+  return { findMatchExtras, fetchScoreboardFeed };
 }
 
 export type { EspnLastFiveEventExt };

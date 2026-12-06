@@ -25,8 +25,8 @@ interface FeedContextValue {
 }
 
 const FeedContext = createContext<FeedContextValue | null>(null);
-const LIVE_POLL_MS = 10_000;
-const IDLE_POLL_MS = 20_000;
+const LIVE_POLL_MS = 15_000;
+const IDLE_POLL_MS = 45_000;
 
 export function useFeed(): FeedContextValue {
   const ctx = useContext(FeedContext);
@@ -82,9 +82,9 @@ function FeedProvider({ children }: { children: ReactNode }) {
     const onVisible = () => {
       if (
         document.visibilityState === "visible" &&
-        Date.now() - lastFetchedAtRef.current >= 5_000
+        Date.now() - lastFetchedAtRef.current >= 15_000
       ) {
-        reload(true);
+        reload(false);
       }
     };
     document.addEventListener("visibilitychange", onVisible);

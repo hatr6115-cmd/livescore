@@ -21,14 +21,14 @@ import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizer
 
 const MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
 
-export const CACHE_TTL_MS = 8_000;
+export const CACHE_TTL_MS = 15_000;
 export const FORCE_REFRESH_MIN_AGE_MS = 2_000;
 export const WINDOW_PAST_DAYS = 21;
 export const WINDOW_FUTURE_DAYS = 4;
 
 const UPSTREAM_PAST_DAYS = 3;
 const UPSTREAM_FUTURE_DAYS = 5;
-const HISTORY_CACHE_TTL_MS = 20 * 60_000;
+const HISTORY_CACHE_TTL_MS = 60 * 60_000;
 
 const VALID_STATUSES = new Set<MatchStatus>([
   "SCHEDULED",
@@ -465,7 +465,7 @@ export function createFeed(deps: FeedDependencies = {}) {
     const range = buildRange(currentMs);
     const liveCacheControl = forceFresh
       ? "no-store"
-      : "public, s-maxage=6, stale-while-revalidate=20";
+      : "public, s-maxage=15, stale-while-revalidate=120";
     const liveMessage = "Live scores from Football-Data.org.";
 
     const respond = (
@@ -495,12 +495,10 @@ export function createFeed(deps: FeedDependencies = {}) {
     }
 
     try {
-      const [entry, history] = await Promise.all([
-        (inFlight ??= fetchUpstream(range).finally(() => {
-          inFlight = null;
-        })),
-        fetchHistory(currentMs),
-      ]);
+      const entry = await (inFlight ??= fetchUpstream(range).finally(() => {
+        inFlight = null;
+      }));
+      const history = await fetchHistory(currentMs);
       return respond(entry, history, "live", liveMessage, liveCacheControl);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
@@ -513,6 +511,25 @@ export function createFeed(deps: FeedDependencies = {}) {
           liveCacheControl,
           errorMessage,
         );
+      }
+
+      if (errorMessage.includes("429")) {
+        const espnMatches = await espn.fetchScoreboardFeed(currentMs).catch(() => []);
+        if (espnMatches.length > 0) {
+          const fallbackEntry: CachedMatches = {
+            matches: espnMatches,
+            fetchedAt: now(),
+            rangeKey: range.key,
+          };
+          cache = fallbackEntry;
+          return respond(
+            fallbackEntry,
+            historyCache,
+            "cached",
+            "Live scoreboard backup (Football-Data.org rate limit active).",
+            liveCacheControl,
+          );
+        }
       }
 
       return {
@@ -663,6 +680,44 @@ export function createFeed(deps: FeedDependencies = {}) {
           status: 200,
           cacheControl: "no-store",
         };
+      }
+      const known =
+        cache?.matches.find((m) => m.id === matchId) ??
+        historyCache?.matches.find((m) => m.id === matchId);
+      if (known) {
+        const extras = await espn.findMatchExtras({
+          competition: known.competition,
+          utcDate: known.utcDate,
+          homeName: known.home.shortName || known.home.name,
+          awayName: known.away.shortName || known.away.name,
+        });
+        if (extras) {
+          const fallbackDetail: MatchDetail = {
+            id: matchId,
+            attendance: extras.attendance,
+            venue: extras.venue ?? known.venue,
+            referees: [],
+            goals: extras.goals,
+            bookings: extras.bookings,
+            substitutions: extras.substitutions,
+            homeLineup: extras.homeLineup,
+            awayLineup: extras.awayLineup,
+            injuries: extras.injuries,
+            homeLastFive: extras.homeLastFive.length > 0 ? extras.homeLastFive : undefined,
+            awayLastFive: extras.awayLastFive.length > 0 ? extras.awayLastFive : undefined,
+          };
+          const fallbackEntry: CachedDetail = { detail: fallbackDetail, fetchedAt: now() };
+          detailCache.set(matchId, fallbackEntry);
+          return {
+            payload: {
+              state: "live",
+              detail: fallbackDetail,
+              fetchedAt: new Date(fallbackEntry.fetchedAt).toISOString(),
+            },
+            status: 200,
+            cacheControl: detailCacheControl,
+          };
+        }
       }
       return {
         payload: { state: "basic", detail: null, fetchedAt: null },

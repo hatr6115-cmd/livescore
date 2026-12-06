@@ -51,16 +51,12 @@ export function createTeams(deps: TeamsDependencies = {}) {
       Accept: "application/json",
     };
 
-    const [teamRes, finishedRes, scheduledRes] = await Promise.all([
+    const [teamRes, matchesRes] = await Promise.all([
       fetchImpl(`${TEAMS_ENDPOINT}/${teamId}`, {
         headers,
         signal: AbortSignal.timeout(8_000),
       }),
-      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}/matches?status=FINISHED&limit=6`, {
-        headers,
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => null),
-      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}/matches?status=SCHEDULED&limit=4`, {
+      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}/matches?limit=25`, {
         headers,
         signal: AbortSignal.timeout(8_000),
       }).catch(() => null),
@@ -71,18 +67,15 @@ export function createTeams(deps: TeamsDependencies = {}) {
     }
 
     const rawTeam = (await teamRes.json()) as RawTeamResponse;
-    const matchMap = new Map<number, MatchItem>();
-    for (const res of [finishedRes, scheduledRes]) {
-      if (!res || !res.ok) continue;
-      const rawMatches = (await res.json()) as RawTeamMatchesResponse;
+    let matches: MatchItem[] = [];
+    if (matchesRes && matchesRes.ok) {
+      const rawMatches = (await matchesRes.json()) as RawTeamMatchesResponse;
       if (Array.isArray(rawMatches?.matches)) {
-        for (const item of rawMatches.matches) {
-          const normalized = normalizeMatch(item);
-          if (normalized) matchMap.set(normalized.id, normalized);
-        }
+        matches = rawMatches.matches
+          .map(normalizeMatch)
+          .filter((m): m is MatchItem => m !== null);
       }
     }
-    const matches = Array.from(matchMap.values());
 
     const squad: LineupPlayer[] = Array.isArray(rawTeam?.squad)
       ? rawTeam.squad
