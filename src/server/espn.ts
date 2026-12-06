@@ -426,17 +426,21 @@ export function createEspnEnricher(fetchImpl: typeof fetch = fetch, now: () => n
   const boardCache = new Map<string, { events: EspnEvent[]; fetchedAt: number }>();
   const summaryCache = new Map<string, { extras: EspnMatchExtras; fetchedAt: number }>();
 
-  async function getScoreboard(league: string, dateKey: string): Promise<EspnEvent[]> {
+  async function getScoreboard(
+    league: string,
+    dateKey: string,
+    maxAgeMs = 120_000,
+  ): Promise<EspnEvent[]> {
     const cacheKey = `${league}:${dateKey}`;
     const hit = boardCache.get(cacheKey);
     const currentMs = now();
-    if (hit && currentMs - hit.fetchedAt < 120_000) return hit.events;
+    if (hit && currentMs - hit.fetchedAt < maxAgeMs) return hit.events;
 
     const res = await fetchImpl(`${ESPN_BASE}/${league}/scoreboard?dates=${dateKey}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(5_000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return hit?.events ?? [];
     const data = (await res.json()) as { events?: EspnEvent[] };
     const events = Array.isArray(data?.events) ? data.events : [];
     boardCache.set(cacheKey, { events, fetchedAt: currentMs });
@@ -509,30 +513,9 @@ export function createEspnEnricher(fetchImpl: typeof fetch = fetch, now: () => n
     return { status: "SCHEDULED", minute: null };
   }
 
-  async function fetchScoreboardFeed(utcMs: number): Promise<MatchItem[]> {
-    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
-    const dayKeys = [
-      addDaysKey(todayUtc, -3),
-      addDaysKey(todayUtc, -2),
-      addDaysKey(todayUtc, -1),
-      todayUtc,
-      addDaysKey(todayUtc, 1),
-      addDaysKey(todayUtc, 2),
-    ].map((d) => d.replace(/-/g, ""));
-
-    const entries = Object.entries(COMP_TO_ESPN_LEAGUE) as Array<[CompetitionCode, string]>;
-    const tasks: Array<Promise<{ code: CompetitionCode; events: EspnEvent[] }>> = [];
-    for (const [code, league] of entries) {
-      for (const dk of dayKeys) {
-        tasks.push(
-          getScoreboard(league, dk)
-            .then((events) => ({ code, events }))
-            .catch(() => ({ code, events: [] })),
-        );
-      }
-    }
-
-    const results = await Promise.all(tasks);
+  function mapEventsToMatchItems(
+    results: Array<{ code: CompetitionCode; events: EspnEvent[] }>,
+  ): MatchItem[] {
     const byId = new Map<number, MatchItem>();
 
     for (const { code, events } of results) {
@@ -582,7 +565,58 @@ export function createEspnEnricher(fetchImpl: typeof fetch = fetch, now: () => n
     return Array.from(byId.values());
   }
 
-  return { findMatchExtras, fetchScoreboardFeed };
+  async function fetchLiveSnapshot(utcMs: number): Promise<MatchItem[]> {
+    const dt = new Date(utcMs);
+    const todayUtc = dt.toISOString().slice(0, 10);
+    const dayKeys = [todayUtc];
+    if (dt.getUTCHours() < 4) {
+      dayKeys.push(addDaysKey(todayUtc, -1));
+    }
+
+    const entries = Object.entries(COMP_TO_ESPN_LEAGUE) as Array<[CompetitionCode, string]>;
+    const tasks: Array<Promise<{ code: CompetitionCode; events: EspnEvent[] }>> = [];
+    for (const [code, league] of entries) {
+      for (const dk of dayKeys.map((d) => d.replace(/-/g, ""))) {
+        tasks.push(
+          getScoreboard(league, dk, 800)
+            .then((events) => ({ code, events }))
+            .catch(() => ({ code, events: [] })),
+        );
+      }
+    }
+
+    const results = await Promise.all(tasks);
+    return mapEventsToMatchItems(results);
+  }
+
+  async function fetchScoreboardFeed(utcMs: number): Promise<MatchItem[]> {
+    const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
+    const dayKeys = [
+      addDaysKey(todayUtc, -3),
+      addDaysKey(todayUtc, -2),
+      addDaysKey(todayUtc, -1),
+      todayUtc,
+      addDaysKey(todayUtc, 1),
+      addDaysKey(todayUtc, 2),
+    ].map((d) => d.replace(/-/g, ""));
+
+    const entries = Object.entries(COMP_TO_ESPN_LEAGUE) as Array<[CompetitionCode, string]>;
+    const tasks: Array<Promise<{ code: CompetitionCode; events: EspnEvent[] }>> = [];
+    for (const [code, league] of entries) {
+      for (const dk of dayKeys) {
+        tasks.push(
+          getScoreboard(league, dk, 30_000)
+            .then((events) => ({ code, events }))
+            .catch(() => ({ code, events: [] })),
+        );
+      }
+    }
+
+    const results = await Promise.all(tasks);
+    return mapEventsToMatchItems(results);
+  }
+
+  return { findMatchExtras, fetchScoreboardFeed, fetchLiveSnapshot };
 }
 
 export type { EspnLastFiveEventExt };

@@ -9,8 +9,8 @@ import {
   useState,
 } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
-import { isLive, type MatchesPayload } from "../shared/types";
-import { fetchMatches } from "./api";
+import { isLive, type MatchesPayload, type MatchItem } from "../shared/types";
+import { fetchLiveSnapshot, fetchMatches } from "./api";
 import { Footer, Header, LiveTicker } from "./components";
 import { LeaguesPage } from "./pages/LeaguesPage";
 import { ScoresPage } from "./pages/ScoresPage";
@@ -21,12 +21,63 @@ import { WatchPage } from "./pages/WatchPage";
 interface FeedContextValue {
   payload: MatchesPayload | null;
   loading: boolean;
-  reload: (forceFresh?: boolean) => void;
+  reload: (forceFresh?: boolean, extraDate?: string) => void;
 }
 
 const FeedContext = createContext<FeedContextValue | null>(null);
-const LIVE_POLL_MS = 15_000;
+const LIVE_FAST_POLL_MS = 950;
+const LIVE_FULL_POLL_MS = 20_000;
 const IDLE_POLL_MS = 45_000;
+
+function cleanClubToken(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(fc|cf|afc|sc|ac|as|ss|ssc|us|cd|rc|rcd|sv|tsg|vfb|vfl|rb|de|la|el|real|united|city|club)\b/g, " ")
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 8);
+}
+
+function sameFixture(a: MatchItem, b: MatchItem): boolean {
+  if (a.id === b.id) return true;
+  if (a.competition !== b.competition) return false;
+  const ah = cleanClubToken(a.home.shortName || a.home.name);
+  const aa = cleanClubToken(a.away.shortName || a.away.name);
+  const bh = cleanClubToken(b.home.shortName || b.home.name);
+  const ba = cleanClubToken(b.away.shortName || b.away.name);
+  if (!ah || !aa || !bh || !ba) return false;
+  return (ah.includes(bh) || bh.includes(ah)) && (aa.includes(ba) || ba.includes(aa));
+}
+
+function mergeLiveSnapshot(prev: MatchesPayload | null, liveMatches: MatchItem[], fetchedAt: string): MatchesPayload | null {
+  if (!prev || prev.state === "demo" || liveMatches.length === 0) return prev;
+  let changed = false;
+  const nextMatches = prev.matches.map((m) => {
+    const live = liveMatches.find((lm) => sameFixture(m, lm));
+    if (!live) return m;
+    const hChanged = live.score.fullTime.home !== m.score.fullTime.home;
+    const aChanged = live.score.fullTime.away !== m.score.fullTime.away;
+    const sChanged = live.status !== m.status;
+    const mChanged = live.minute !== m.minute;
+    if (!hChanged && !aChanged && !sChanged && !mChanged) return m;
+    changed = true;
+    return {
+      ...m,
+      status: live.status,
+      minute: live.minute ?? m.minute,
+      score: {
+        ...m.score,
+        fullTime: {
+          home: live.score.fullTime.home ?? m.score.fullTime.home,
+          away: live.score.fullTime.away ?? m.score.fullTime.away,
+        },
+      },
+    };
+  });
+  if (!changed) return prev;
+  return { ...prev, matches: nextMatches, fetchedAt };
+}
 
 export function useFeed(): FeedContextValue {
   const ctx = useContext(FeedContext);
@@ -40,19 +91,22 @@ function FeedProvider({ children }: { children: ReactNode }) {
   const [refreshTick, setRefreshTick] = useState(0);
   const forceNextRef = useRef(false);
   const lastFetchedAtRef = useRef(0);
+  const pickedDateRef = useRef<string | undefined>(undefined);
 
-  const reload = useCallback((forceFresh = false) => {
+  const reload = useCallback((forceFresh = false, extraDate?: string) => {
     if (forceFresh) forceNextRef.current = true;
+    if (extraDate) pickedDateRef.current = extraDate;
     setRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     const forceFresh = forceNextRef.current;
+    const extraDate = pickedDateRef.current;
     forceNextRef.current = false;
 
     setLoading(true);
-    fetchMatches(controller.signal, forceFresh)
+    fetchMatches(controller.signal, forceFresh, extraDate)
       .then((next) => {
         if (!controller.signal.aborted) {
           setPayload(next);
@@ -67,16 +121,45 @@ function FeedProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [refreshTick]);
 
-  const hasLiveMatches = useMemo(
-    () => (payload?.matches ?? []).some((m) => isLive(m.status)),
-    [payload],
-  );
+  const hasLiveOrKickoffWindow = useMemo(() => {
+    const nowMs = Date.now();
+    return (payload?.matches ?? []).some((m) => {
+      if (isLive(m.status)) return true;
+      const ko = Date.parse(m.utcDate);
+      return Number.isFinite(ko) && nowMs >= ko - 300_000 && nowMs <= ko + 130 * 60_000 && m.status !== "FINISHED";
+    });
+  }, [payload]);
 
   useEffect(() => {
-    const interval = hasLiveMatches ? LIVE_POLL_MS : IDLE_POLL_MS;
+    const interval = hasLiveOrKickoffWindow ? LIVE_FULL_POLL_MS : IDLE_POLL_MS;
     const timer = setInterval(() => reload(false), interval);
     return () => clearInterval(timer);
-  }, [hasLiveMatches, reload]);
+  }, [hasLiveOrKickoffWindow, reload]);
+
+  useEffect(() => {
+    if (!hasLiveOrKickoffWindow || payload?.state === "demo") return;
+    let active = true;
+    let inFlight = false;
+
+    const tick = async () => {
+      if (!active || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        const snap = await fetchLiveSnapshot();
+        if (active && snap && snap.matches.length > 0) {
+          setPayload((prev) => mergeLiveSnapshot(prev, snap.matches, snap.fetchedAt));
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = setInterval(tick, LIVE_FAST_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [hasLiveOrKickoffWindow, payload?.state]);
 
   useEffect(() => {
     const onVisible = () => {

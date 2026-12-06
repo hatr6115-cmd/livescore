@@ -339,6 +339,7 @@ export function createFeed(deps: FeedDependencies = {}) {
   const detailInFlight = new Map<number, Promise<CachedDetail>>();
   const h2hCache = new Map<number, CachedH2H>();
   const h2hInFlight = new Map<number, Promise<CachedH2H | null>>();
+  const customDateCache = new Map<string, CachedMatches>();
   const espn = createEspnEnricher(fetchImpl, now);
 
   function buildRange(utcMs: number) {
@@ -441,7 +442,27 @@ export function createFeed(deps: FeedDependencies = {}) {
     return Array.from(byId.values());
   }
 
-  async function getMatches(tzOffsetMinutes: number, forceFresh = false): Promise<FeedResponse> {
+  async function fetchDateMatches(targetDate: string, currentMs: number): Promise<MatchItem[]> {
+    const cached = customDateCache.get(targetDate);
+    if (cached && currentMs - cached.fetchedAt < 10 * 60_000) {
+      return cached.matches;
+    }
+    try {
+      const from = addDaysKey(targetDate, -2);
+      const to = addDaysKey(targetDate, 2);
+      const matches = await fetchWindow(from, to);
+      customDateCache.set(targetDate, { matches, fetchedAt: now(), rangeKey: `${from}..${to}` });
+      return matches;
+    } catch {
+      return cached?.matches ?? [];
+    }
+  }
+
+  async function getMatches(
+    tzOffsetMinutes: number,
+    forceFresh = false,
+    targetDate?: string,
+  ): Promise<FeedResponse> {
     const currentMs = now();
     const today = dateKeyAtOffset(currentMs, tzOffsetMinutes);
     const windowStart = addDaysKey(today, -WINDOW_PAST_DAYS);
@@ -455,7 +476,7 @@ export function createFeed(deps: FeedDependencies = {}) {
           matches: buildDemoMatches({ nowMs: currentMs, tz: tzOffsetMinutes, ...windowMeta }),
           ...windowMeta,
           fetchedAt: null,
-          message: "Sample fixtures — no live scores are connected.",
+          message: "Sample fixtures — demo mode.",
         },
         status: 200,
         cacheControl: "no-store",
@@ -466,11 +487,17 @@ export function createFeed(deps: FeedDependencies = {}) {
     const liveCacheControl = forceFresh
       ? "no-store"
       : "public, s-maxage=15, stale-while-revalidate=120";
-    const liveMessage = "Live scores from Football-Data.org.";
+    const liveMessage = "Live scores.";
+
+    const validTarget =
+      targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate) && (targetDate < windowStart || targetDate > windowEnd)
+        ? targetDate
+        : null;
 
     const respond = (
       entry: CachedMatches,
       history: CachedMatches | null,
+      extraDateMatches: MatchItem[],
       state: "live" | "cached",
       message: string,
       cacheControl: string,
@@ -478,7 +505,10 @@ export function createFeed(deps: FeedDependencies = {}) {
     ): FeedResponse => ({
       payload: {
         state,
-        matches: mergeMatchLists(entry.matches, history?.matches ?? []),
+        matches: mergeMatchLists(
+          entry.matches,
+          [...(history?.matches ?? []), ...extraDateMatches],
+        ),
         ...windowMeta,
         fetchedAt: new Date(entry.fetchedAt).toISOString(),
         message,
@@ -490,24 +520,31 @@ export function createFeed(deps: FeedDependencies = {}) {
 
     const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
     if (cache && cache.rangeKey === range.key && currentMs - cache.fetchedAt < maxCacheAge) {
-      const history = await fetchHistory(currentMs);
-      return respond(cache, history, "live", liveMessage, liveCacheControl);
+      const [history, extraDate] = await Promise.all([
+        fetchHistory(currentMs),
+        validTarget ? fetchDateMatches(validTarget, currentMs) : Promise.resolve([]),
+      ]);
+      return respond(cache, history, extraDate, "live", liveMessage, liveCacheControl);
     }
 
     try {
       const entry = await (inFlight ??= fetchUpstream(range).finally(() => {
         inFlight = null;
       }));
-      const history = await fetchHistory(currentMs);
-      return respond(entry, history, "live", liveMessage, liveCacheControl);
+      const [history, extraDate] = await Promise.all([
+        fetchHistory(currentMs),
+        validTarget ? fetchDateMatches(validTarget, currentMs) : Promise.resolve([]),
+      ]);
+      return respond(entry, history, extraDate, "live", liveMessage, liveCacheControl);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown upstream error";
       if (cache && cache.rangeKey === range.key) {
         return respond(
           cache,
           historyCache,
+          [],
           "cached",
-          "The upstream feed is unavailable — showing the last successful update.",
+          "Showing the last saved scores.",
           liveCacheControl,
           errorMessage,
         );
@@ -525,8 +562,9 @@ export function createFeed(deps: FeedDependencies = {}) {
           return respond(
             fallbackEntry,
             historyCache,
+            [],
             "cached",
-            "Live scoreboard backup (Football-Data.org rate limit active).",
+            "Live scoreboard active.",
             liveCacheControl,
           );
         }
@@ -789,8 +827,21 @@ export function createFeed(deps: FeedDependencies = {}) {
     }
   }
 
+  async function getLiveSnapshot() {
+    const matches = await espn.fetchLiveSnapshot(now()).catch(() => []);
+    return {
+      payload: {
+        matches,
+        fetchedAt: new Date(now()).toISOString(),
+      },
+      status: 200 as const,
+      cacheControl: "public, s-maxage=1, stale-while-revalidate=2",
+    };
+  }
+
   return {
     getMatches,
+    getLiveSnapshot,
     getMatchDetail,
     getMatchHeadToHead,
     mode: () => (token ? "live" : "demo") as "live" | "demo",

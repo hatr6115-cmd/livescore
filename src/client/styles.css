@@ -2930,3 +2930,134 @@ code {
     max-width: 56px;
   }
 }
+
+/* ---------- Centered Watch Heading & Date Calendar ---------- */
+
+.page-hero--center {
+  text-align: center;
+  justify-items: center;
+}
+
+.date-strip-row {
+  display: grid;
+  gap: 8px;
+}
+
+.date-calendar-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.date-calendar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.date-calendar-input {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.date-calendar-input:focus {
+  outline: none;
+}
+
+.date-today-btn {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+/* ---------- Favorite Club Last Played & Next Match Cards ---------- */
+
+.fav-club-cards {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(251, 191, 36, 0.04);
+}
+
+.fav-club-schedule {
+  display: grid;
+  gap: 6px;
+}
+
+.fav-club-schedule__name {
+  font-size: 12.5px;
+  color: var(--gold);
+}
+
+.fav-club-schedule__rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .fav-club-schedule__rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fav-mini-btn {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.72);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.fav-mini-btn:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.fav-mini-btn--empty {
+  cursor: default;
+}
+
+.fav-mini-btn--empty:hover {
+  border-color: var(--line);
+  background: rgba(10, 16, 28, 0.72);
+}
+
+.fav-mini-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--accent);
+}
+
+.fav-mini-label--next {
+  color: var(--gold);
+}
+
+.fav-mini-match {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fav-mini-date {
+  font-size: 11.5px;
+}

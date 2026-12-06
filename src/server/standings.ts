@@ -202,8 +202,8 @@ export function createStandings(deps: StandingsDependencies = {}) {
         tables,
         fetchedAt: new Date(latestFetchedAt).toISOString(),
         message: usedCache
-          ? "The upstream feed is unavailable — showing the last successful update."
-          : "League tables from Football-Data.org.",
+          ? "Showing the last saved tables."
+          : "League tables.",
       },
       status: 200,
       cacheControl: forceFresh || usedCache ? "no-store" : "public, s-maxage=30, stale-while-revalidate=90",

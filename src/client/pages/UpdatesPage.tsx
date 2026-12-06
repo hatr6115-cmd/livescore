@@ -19,7 +19,7 @@ function UpdateMatch({ match }: { match: MatchItem }) {
 
   return (
     <li>
-      <Link to="/" className={`update-match${live ? " update-match--live" : ""}`}>
+      <Link to={`/?match=${match.id}`} className={`update-match${live ? " update-match--live" : ""}`}>
         <span className="update-match__meta">
           <span className="update-match__comp">{comp?.shortName ?? match.competition}</span>
           <span className={live ? "live-text" : "muted"}>

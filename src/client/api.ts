@@ -6,6 +6,7 @@ import type {
   HeadToHeadPayload,
   MatchDetailPayload,
   MatchesPayload,
+  MatchItem,
   ScorersPayload,
   StandingsPayload,
   StreamsPayload,
@@ -29,12 +30,14 @@ export function unavailablePayload(error: string): MatchesPayload {
 export async function fetchMatches(
   signal?: AbortSignal,
   fresh = false,
+  date?: string,
 ): Promise<MatchesPayload> {
   const tz = localOffsetMinutes();
+  const dateSuffix = date ? `&date=${encodeURIComponent(date)}` : "";
   const suffix = fresh ? `&fresh=1&_=${Date.now()}` : "";
   let res: Response;
   try {
-    res = await fetch(`/api/matches?tz=${tz}${suffix}`, {
+    res = await fetch(`/api/matches?tz=${tz}${dateSuffix}${suffix}`, {
       signal,
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -52,6 +55,27 @@ export async function fetchMatches(
     return body;
   } catch {
     return unavailablePayload(`The Eddysports API returned an unexpected response (HTTP ${res.status}).`);
+  }
+}
+
+export async function fetchLiveSnapshot(
+  signal?: AbortSignal,
+): Promise<{ matches: MatchItem[]; fetchedAt: string } | null> {
+  try {
+    const res = await fetch("/api/live", {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { matches?: MatchItem[]; fetchedAt?: string };
+    if (!Array.isArray(body?.matches)) return null;
+    return {
+      matches: body.matches,
+      fetchedAt: typeof body.fetchedAt === "string" ? body.fetchedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
   }
 }
 

@@ -17,7 +17,7 @@ import {
   type StreamMatch,
   type TeamInfo,
 } from "../../shared/types";
-import { fetchStreams } from "../api";
+import { fetchClubDetail, fetchStreams } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { ClubModal } from "../ClubModal";
@@ -73,8 +73,10 @@ function DateStrip({
   const currentIndex = days.indexOf(value);
 
   const step = (delta: number) => {
-    const target = Math.min(days.length - 1, Math.max(0, currentIndex + delta));
-    onChange(days[target]);
+    const idx = currentIndex >= 0 ? currentIndex : days.indexOf(today);
+    const base = idx >= 0 ? idx : 0;
+    const target = Math.min(days.length - 1, Math.max(0, base + delta));
+    if (days[target]) onChange(days[target]);
   };
 
   useEffect(() => {
@@ -89,44 +91,70 @@ function DateStrip({
   }, [value]);
 
   return (
-    <div className="date-strip">
-      <button
-        type="button"
-        className="icon-btn"
-        onClick={() => step(-1)}
-        disabled={currentIndex <= 0}
-        aria-label="Previous day"
-      >
-        ‹
-      </button>
-      <div className="date-strip__days" role="group" aria-label="Match dates" ref={listRef}>
-        {days.map((day) => {
-          const parts = dayParts(day);
-          const active = day === value;
-          return (
-            <button
-              key={day}
-              type="button"
-              className={`day${active ? " is-active" : ""}`}
-              aria-pressed={active}
-              onClick={() => onChange(day)}
-            >
-              <span className="day__wd">{day === today ? "Today" : parts.weekday}</span>
-              <span className="day__num">{parts.day}</span>
-              <span className="day__mo">{parts.month}</span>
-            </button>
-          );
-        })}
+    <div className="date-strip-row">
+      <div className="date-strip">
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => step(-1)}
+          disabled={currentIndex === 0}
+          aria-label="Previous day"
+        >
+          ‹
+        </button>
+        <div className="date-strip__days" role="group" aria-label="Match dates" ref={listRef}>
+          {days.map((day) => {
+            const parts = dayParts(day);
+            const active = day === value;
+            return (
+              <button
+                key={day}
+                type="button"
+                className={`day${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onChange(day)}
+              >
+                <span className="day__wd">{day === today ? "Today" : parts.weekday}</span>
+                <span className="day__num">{parts.day}</span>
+                <span className="day__mo">{parts.month}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => step(1)}
+          disabled={currentIndex >= days.length - 1 && currentIndex !== -1}
+          aria-label="Next day"
+        >
+          ›
+        </button>
       </div>
-      <button
-        type="button"
-        className="icon-btn"
-        onClick={() => step(1)}
-        disabled={currentIndex >= days.length - 1}
-        aria-label="Next day"
-      >
-        ›
-      </button>
+      <div className="date-calendar-bar">
+        <label className="date-calendar-label" htmlFor="match-date-calendar">
+          <span aria-hidden="true">📅</span>
+          <input
+            id="match-date-calendar"
+            type="date"
+            className="date-calendar-input"
+            value={value}
+            aria-label="Choose date from calendar"
+            onChange={(e) => {
+              if (e.target.value) onChange(e.target.value);
+            }}
+          />
+        </label>
+        {value !== today && (
+          <button
+            type="button"
+            className="chip date-today-btn"
+            onClick={() => onChange(today)}
+          >
+            Today
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -173,12 +201,6 @@ function FeedNotice({
   );
 }
 
-function sourceLabel(state: MatchesPayload["state"], fetchedAt: string | null): string {
-  if (state === "demo") return "Demo data (sample fixtures)";
-  const updated = fetchedAt ? ` · updated ${formatDateTime(fetchedAt)}` : "";
-  return state === "cached" ? `Football-Data.org · cached${updated}` : `Football-Data.org · live${updated}`;
-}
-
 export function ScoresPage() {
   useDocumentTitle("Eddysports — Scores");
   const { payload, loading, reload } = useFeed();
@@ -204,6 +226,7 @@ export function ScoresPage() {
     competition: CompetitionCode;
   } | null>(null);
   const [favoritePickerOpen, setFavoritePickerOpen] = useState(false);
+  const [clubMatchesByClub, setClubMatchesByClub] = useState<Record<string, MatchItem[]>>({});
   const [streams, setStreams] = useState<StreamMatch[]>([]);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
     searchParams.get("stream"),
@@ -277,13 +300,57 @@ export function ScoresPage() {
   useEffect(() => {
     const compParam = searchParams.get("competition")?.toUpperCase() ?? "";
     const teamParam = searchParams.get("team") ?? "";
+    const matchParam = Number(searchParams.get("match"));
     if (isCompetitionCode(compParam)) {
       setCompetition(compParam);
     }
     if (teamParam) {
       setQuery(teamParam);
     }
-  }, [searchParams]);
+    if (Number.isInteger(matchParam) && matchParam > 0) {
+      setActiveMatchId(matchParam);
+      setStatusFilter("ALL");
+      setPinnedOnly(false);
+      setMyTeamsOnly(false);
+      const target = (payload?.matches ?? []).find((m) => m.id === matchParam);
+      if (target) {
+        setSelectedDay(localDateKey(Date.parse(target.utcDate)));
+      }
+    }
+  }, [searchParams, payload?.matches]);
+
+  useEffect(() => {
+    if (followedClubs.length === 0 || !payload?.matches || payload.state === "demo") return;
+    const controller = new AbortController();
+    const toFetch: Array<{ clubName: string; teamId: number }> = [];
+
+    for (const clubName of followedClubs) {
+      if (clubMatchesByClub[clubName]) continue;
+      const low = clubName.toLowerCase();
+      const hit = payload.matches.find(
+        (m) =>
+          (m.home.shortName.toLowerCase() === low || m.home.name.toLowerCase() === low) && m.home.id
+            ? true
+            : (m.away.shortName.toLowerCase() === low || m.away.name.toLowerCase() === low) && m.away.id,
+      );
+      if (!hit) continue;
+      const isHome = hit.home.shortName.toLowerCase() === low || hit.home.name.toLowerCase() === low;
+      const tid = isHome ? hit.home.id : hit.away.id;
+      if (tid) toFetch.push({ clubName, teamId: tid });
+    }
+
+    for (const item of toFetch.slice(0, 4)) {
+      fetchClubDetail(item.teamId, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && res.club?.matches) {
+            setClubMatchesByClub((prev) => ({ ...prev, [item.clubName]: res.club!.matches }));
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => controller.abort();
+  }, [followedClubs, payload?.matches, payload?.state, clubMatchesByClub]);
 
   const today = payload?.today ?? localDateKey(Date.now());
   const days = useMemo(() => {
@@ -295,7 +362,16 @@ export function ScoresPage() {
     }
     return list;
   }, [payload?.windowStart, payload?.windowEnd, today]);
-  const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : today;
+  const activeDay = selectedDay ?? today;
+
+  const handleSelectDay = (day: string) => {
+    setSelectedDay(day);
+    const start = payload?.windowStart;
+    const end = payload?.windowEnd;
+    if (start && end && (day < start || day > end)) {
+      reload(false, day);
+    }
+  };
 
   const dayMatches = useMemo(() => {
     const all = payload?.matches ?? [];
@@ -372,6 +448,36 @@ export function ScoresPage() {
     for (const m of [...live, ...next, ...last]) merged.set(m.id, m);
     return Array.from(merged.values());
   }, [payload?.matches, followedClubs, myTeamsMatches.length, myTeamsOnly, statusFilter, query, pinnedOnly, competition]);
+
+  const favoriteClubSchedules = useMemo(() => {
+    const allFeed = payload?.matches ?? [];
+    return followedClubs.map((clubName) => {
+      const low = clubName.toLowerCase();
+      const map = new Map<number, MatchItem>();
+      for (const m of clubMatchesByClub[clubName] ?? []) map.set(m.id, m);
+      for (const m of allFeed) {
+        if (
+          m.home.shortName.toLowerCase() === low ||
+          m.home.name.toLowerCase() === low ||
+          m.away.shortName.toLowerCase() === low ||
+          m.away.name.toLowerCase() === low
+        ) {
+          map.set(m.id, m);
+        }
+      }
+      const list = Array.from(map.values());
+      const live = list.find((m) => isLive(m.status)) ?? null;
+      const lastPlayed =
+        list
+          .filter((m) => isFinished(m.status))
+          .sort((a, b) => Date.parse(b.utcDate) - Date.parse(a.utcDate))[0] ?? null;
+      const nextMatch =
+        list
+          .filter((m) => isUpcoming(m.status))
+          .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate))[0] ?? null;
+      return { clubName, live, lastPlayed, nextMatch };
+    });
+  }, [followedClubs, clubMatchesByClub, payload?.matches]);
 
   const liveNowMatches = useMemo(() => {
     if (statusFilter !== "ALL") return [];
@@ -458,7 +564,6 @@ export function ScoresPage() {
     <>
       <div className="container scores-title">
         <h1>Scores</h1>
-        <p className="muted">{sourceLabel(payload?.state ?? "live", payload?.fetchedAt ?? null)}</p>
       </div>
 
       <div className="container">
@@ -564,7 +669,7 @@ export function ScoresPage() {
                 days={days}
                 value={activeDay}
                 today={today}
-                onChange={setSelectedDay}
+                onChange={handleSelectDay}
               />
 
               <div className="tabs" role="group" aria-label="Filter by status">
@@ -614,16 +719,14 @@ export function ScoresPage() {
 
               {isInitialLoading ? (
                 <SkeletonList />
-              ) : myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0 || liveNowMatches.length > 0 || grouped.length > 0 ? (
+              ) : followedClubs.length > 0 || myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0 || liveNowMatches.length > 0 || grouped.length > 0 ? (
                 <>
-                  {(myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0) && (
+                  {(followedClubs.length > 0 || myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0) && (
                     <section className="group group--teams group--favorites" aria-label="Favorite teams">
                       <header className="group__head">
                         <h3>★ Favorite Teams</h3>
                         <span className="muted">
-                          {myTeamsMatches.length > 0
-                            ? followedClubs.join(", ")
-                            : "Next & recent for your clubs"}
+                          {followedClubs.join(", ")}
                         </span>
                         <button
                           type="button"
@@ -633,9 +736,65 @@ export function ScoresPage() {
                           Edit teams
                         </button>
                         <span className="tag tag--amber">
-                          {(myTeamsMatches.length > 0 ? myTeamsMatches : favoriteFallbackMatches).length}
+                          {myTeamsMatches.length > 0
+                            ? myTeamsMatches.length
+                            : favoriteClubSchedules.length}
                         </span>
                       </header>
+                      {favoriteClubSchedules.length > 0 && (
+                        <div className="fav-club-cards">
+                          {favoriteClubSchedules.map(({ clubName, lastPlayed, nextMatch }) => (
+                            <div key={clubName} className="fav-club-schedule">
+                              <strong className="fav-club-schedule__name">★ {clubName}</strong>
+                              <div className="fav-club-schedule__rows">
+                                {lastPlayed ? (
+                                  <button
+                                    type="button"
+                                    className="fav-mini-btn"
+                                    onClick={() => openMatch(lastPlayed)}
+                                  >
+                                    <span className="fav-mini-label">Last Played</span>
+                                    <span className="fav-mini-match">
+                                      {lastPlayed.home.shortName}{" "}
+                                      <strong>{lastPlayed.score.fullTime.home ?? "—"}</strong> –{" "}
+                                      <strong>{lastPlayed.score.fullTime.away ?? "—"}</strong>{" "}
+                                      {lastPlayed.away.shortName}
+                                    </span>
+                                    <span className="muted fav-mini-date">
+                                      {formatDateTime(lastPlayed.utcDate)}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <div className="fav-mini-btn fav-mini-btn--empty">
+                                    <span className="fav-mini-label">Last Played</span>
+                                    <span className="muted">No recent result loaded</span>
+                                  </div>
+                                )}
+                                {nextMatch ? (
+                                  <button
+                                    type="button"
+                                    className="fav-mini-btn"
+                                    onClick={() => openMatch(nextMatch)}
+                                  >
+                                    <span className="fav-mini-label fav-mini-label--next">Next Match</span>
+                                    <span className="fav-mini-match">
+                                      {nextMatch.home.shortName} vs {nextMatch.away.shortName}
+                                    </span>
+                                    <span className="muted fav-mini-date">
+                                      {formatDateTime(nextMatch.utcDate)}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <div className="fav-mini-btn fav-mini-btn--empty">
+                                    <span className="fav-mini-label fav-mini-label--next">Next Match</span>
+                                    <span className="muted">No upcoming fixture scheduled</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {(myTeamsMatches.length > 0 ? myTeamsMatches : favoriteFallbackMatches).map((match) => {
                         const s = streamForMatch(match);
                         return (

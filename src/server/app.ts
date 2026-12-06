@@ -26,10 +26,16 @@ const api = new Hono()
   .get("/health", (c) => c.json({ ok: true, mode: feed.mode() }))
   .get("/matches", async (c) => {
     const fresh = c.req.query("fresh") === "1";
+    const date = c.req.query("date");
     const { payload, status, cacheControl } = await feed.getMatches(
       parseTzOffset(c.req.query("tz")),
       fresh,
+      date,
     );
+    return c.json(payload, status, { "Cache-Control": cacheControl });
+  })
+  .get("/live", async (c) => {
+    const { payload, status, cacheControl } = await feed.getLiveSnapshot();
     return c.json(payload, status, { "Cache-Control": cacheControl });
   })
   .get("/matches/:id", async (c) => {

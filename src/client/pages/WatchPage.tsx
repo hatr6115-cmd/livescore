@@ -322,9 +322,8 @@ export function WatchPage() {
 
   return (
     <div className="container page">
-      <header className="page-hero">
-        <p className="eyebrow">Live & Highlights</p>
-        <h1>Watch</h1>
+      <header className="page-hero page-hero--center">
+        <h1>Live & Highlights</h1>
         <p className="lede">
           Live football match streams and official highlights from league and club channels.
         </p>
