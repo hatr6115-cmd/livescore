@@ -13,6 +13,10 @@
 }
 
 body {
+  /* Fixed so the glow spans the viewport on every page; without it the body box
+     (100vh in styles.css) cuts the gradient off at the fold on longer pages. */
+  background-attachment: fixed;
+  background-color: var(--bg);
   background-image:
     radial-gradient(ellipse 80% 50% at 50% -12%, rgba(34, 197, 94, 0.17), transparent 70%),
     radial-gradient(circle at 92% 12%, rgba(56, 189, 248, 0.07), transparent 42%),
@@ -544,6 +548,11 @@ body {
 
   .group__head {
     padding: 10px 12px 10px 16px;
+  }
+
+  .standings th,
+  .standings td {
+    padding: 10px 6px;
   }
 
   .match {
