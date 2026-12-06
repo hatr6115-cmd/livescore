@@ -1,5 +1,12 @@
-const CACHE_NAME = "eddysports-shell-v1";
-const SHELL_ASSETS = ["/", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png"];
+const CACHE_NAME = "eddysports-shell-v2";
+const SHELL_ASSETS = [
+  "/",
+  "/manifest.webmanifest",
+  "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -28,7 +35,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept or cache live API data
+  // Never intercept or cache live API data or video streams
   if (url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") {

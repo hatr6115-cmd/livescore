@@ -7,7 +7,6 @@ import {
   isFinished,
   isLive,
   isUpcoming,
-  type LineupPlayer,
   type MatchDetailPayload,
   type MatchesPayload,
   type MatchItem,
@@ -23,6 +22,7 @@ import {
   fetchStandings,
   fetchVideos,
 } from "./api";
+import { PitchLineup } from "./PitchLineup";
 import { Crest, Modal } from "./components";
 import {
   formatDateTime,
@@ -48,26 +48,44 @@ function matchesTeam(team: TeamInfo, candidate: TeamInfo): boolean {
   );
 }
 
+function matchDedupeKey(m: MatchItem): string {
+  const day = (m.utcDate || "").slice(0, 10);
+  const a = (m.home.shortName || m.home.name).toLowerCase().slice(0, 6);
+  const b = (m.away.shortName || m.away.name).toLowerCase().slice(0, 6);
+  return `${day}|${[a, b].sort().join("|")}`;
+}
+
 function collectTeamHistoryAndNext(
   team: TeamInfo,
   club: ClubDetail | null,
+  detailLastFive: MatchItem[] | undefined,
   feedMatches: MatchItem[],
   currentMatchId: number,
   currentKickoffMs: number,
 ) {
-  const combined = new Map<number, MatchItem>();
-  for (const m of feedMatches) {
-    if (matchesTeam(team, m.home) || matchesTeam(team, m.away)) {
-      combined.set(m.id, m);
+  const bySignature = new Map<string, MatchItem>();
+
+  const pushMatch = (m: MatchItem) => {
+    if (m.id === currentMatchId) return;
+    const key = matchDedupeKey(m);
+    if (!bySignature.has(key)) {
+      bySignature.set(key, m);
     }
+  };
+
+  if (detailLastFive && detailLastFive.length > 0) {
+    for (const m of detailLastFive) pushMatch(m);
   }
   if (club) {
-    for (const m of club.matches) {
-      combined.set(m.id, m);
+    for (const m of club.matches) pushMatch(m);
+  }
+  for (const m of feedMatches) {
+    if (matchesTeam(team, m.home) || matchesTeam(team, m.away)) {
+      pushMatch(m);
     }
   }
 
-  const all = Array.from(combined.values()).filter((m) => m.id !== currentMatchId);
+  const all = Array.from(bySignature.values());
 
   const lastFive = all
     .filter((m) => isFinished(m.status) && Date.parse(m.utcDate) <= currentKickoffMs + 86_400_000)
@@ -89,23 +107,6 @@ function teamResultChip(match: MatchItem, team: TeamInfo): "W" | "D" | "L" | nul
   const gf = isHome ? h : a;
   const ga = isHome ? a : h;
   return gf > ga ? "W" : gf === ga ? "D" : "L";
-}
-
-function PlayerList({ players, emptyLabel }: { players: LineupPlayer[]; emptyLabel: string }) {
-  if (players.length === 0) {
-    return <p className="muted detail-empty-text">{emptyLabel}</p>;
-  }
-  return (
-    <ul className="lineup-list">
-      {players.map((p, idx) => (
-        <li key={`${p.name}-${idx}`}>
-          <span className="lineup-num">{p.shirtNumber ?? "—"}</span>
-          <span className="lineup-name">{p.name}</span>
-          {p.position && <span className="muted lineup-pos">{p.position}</span>}
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 export function MatchDetailModal({
@@ -219,12 +220,28 @@ export function MatchDetailModal({
 
   const kickoffMs = Date.parse(match.utcDate);
   const homeFormInfo = useMemo(
-    () => collectTeamHistoryAndNext(match.home, homeClub, payload.matches, match.id, kickoffMs),
-    [match.home, homeClub, payload.matches, match.id, kickoffMs],
+    () =>
+      collectTeamHistoryAndNext(
+        match.home,
+        homeClub,
+        detail?.homeLastFive,
+        payload.matches,
+        match.id,
+        kickoffMs,
+      ),
+    [match.home, homeClub, detail?.homeLastFive, payload.matches, match.id, kickoffMs],
   );
   const awayFormInfo = useMemo(
-    () => collectTeamHistoryAndNext(match.away, awayClub, payload.matches, match.id, kickoffMs),
-    [match.away, awayClub, payload.matches, match.id, kickoffMs],
+    () =>
+      collectTeamHistoryAndNext(
+        match.away,
+        awayClub,
+        detail?.awayLastFive,
+        payload.matches,
+        match.id,
+        kickoffMs,
+      ),
+    [match.away, awayClub, detail?.awayLastFive, payload.matches, match.id, kickoffMs],
   );
 
   const matchedHighlight = useMemo(() => {
@@ -245,10 +262,6 @@ export function MatchDetailModal({
       null
     );
   }, [videos, match.home.shortName, match.away.shortName, comp]);
-
-  const hasOfficialLineups =
-    (detail?.homeLineup?.lineup.length ?? 0) > 0 ||
-    (detail?.awayLineup?.lineup.length ?? 0) > 0;
 
   return (
     <Modal title={comp ? `${comp.name} · ${comp.area}` : "Match"} onClose={onClose} wide>
@@ -502,140 +515,57 @@ export function MatchDetailModal({
                 View {comp?.shortName ?? match.competition} table
               </Link>
             </div>
+
+            {h2h && h2h.numberOfMatches > 0 && (
+              <div className="detail__section">
+                <h3>Head-to-Head ({h2h.numberOfMatches} meetings)</h3>
+                <div className="h2h-stats">
+                  <span>
+                    <strong>{h2h.homeWins}</strong> {match.home.shortName}
+                  </span>
+                  <span className="muted">
+                    <strong>{h2h.draws}</strong> Draws
+                  </span>
+                  <span>
+                    <strong>{h2h.awayWins}</strong> {match.away.shortName}
+                  </span>
+                </div>
+                {h2h.recentMatches.length > 0 && (
+                  <ul className="club-fixtures">
+                    {h2h.recentMatches.map((m) => (
+                      <li key={m.id}>
+                        <span className="muted">{formatDateTime(m.utcDate).split(",")[0]}</span>
+                        <span>
+                          {m.home.shortName} {m.score.fullTime.home ?? "—"} {m.away.shortName}{" "}
+                          {m.score.fullTime.away ?? "—"}
+                        </span>
+                        <span className="club-fixtures__score">{scoreText(m)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </>
         )}
 
         {tab === "lineups" && (
           <div className="detail__tab-body">
-            {detail && detail.substitutions.length > 0 && (
-              <div className="detail__section">
-                <h3>Substitutions</h3>
-                <ul className="timeline">
-                  {detail.substitutions.map((sub, idx) => (
-                    <li key={`${sub.minute}-${sub.playerIn}-${idx}`}>
-                      <span className="timeline__min">
-                        {sub.minute !== null ? `${sub.minute}'` : "•"}
-                      </span>
-                      <span>
-                        <span className="sub-in">↑ {sub.playerIn}</span>{" "}
-                        <span className="muted">for</span>{" "}
-                        <span className="sub-out">↓ {sub.playerOut}</span>
-                      </span>
-                      {sub.team && <span className="muted timeline__team">{sub.team}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="two-col-grid">
-              <div className="detail-card">
-                <div className="detail-card__head">
-                  <strong>{match.home.shortName}</strong>
-                  {detail?.homeLineup?.formation && (
-                    <span className="tag">{detail.homeLineup.formation}</span>
-                  )}
-                </div>
-                {(detail?.homeLineup?.coach || homeClub?.coach) && (
-                  <p className="muted detail-coach">
-                    Manager: {detail?.homeLineup?.coach ?? homeClub?.coach}
-                  </p>
-                )}
-                {hasOfficialLineups ? (
-                  <>
-                    <h4>Starting XI</h4>
-                    <PlayerList
-                      players={detail?.homeLineup?.lineup ?? []}
-                      emptyLabel="Starting XI not released yet."
-                    />
-                    <h4>Bench</h4>
-                    <PlayerList
-                      players={detail?.homeLineup?.bench ?? []}
-                      emptyLabel="No bench players listed."
-                    />
-                  </>
-                ) : (
-                  <>
-                    <h4>Registered Squad</h4>
-                    <PlayerList
-                      players={(homeClub?.squad ?? []).slice(0, 18)}
-                      emptyLabel={
-                        upcoming
-                          ? "Official lineups are published closer to kickoff (or require Football-Data.org Deep Data tier)."
-                          : "Lineups & bench unavailable for this match on the current Football-Data.org tier."
-                      }
-                    />
-                  </>
-                )}
-              </div>
-
-              <div className="detail-card">
-                <div className="detail-card__head">
-                  <strong>{match.away.shortName}</strong>
-                  {detail?.awayLineup?.formation && (
-                    <span className="tag">{detail.awayLineup.formation}</span>
-                  )}
-                </div>
-                {(detail?.awayLineup?.coach || awayClub?.coach) && (
-                  <p className="muted detail-coach">
-                    Manager: {detail?.awayLineup?.coach ?? awayClub?.coach}
-                  </p>
-                )}
-                {hasOfficialLineups ? (
-                  <>
-                    <h4>Starting XI</h4>
-                    <PlayerList
-                      players={detail?.awayLineup?.lineup ?? []}
-                      emptyLabel="Starting XI not released yet."
-                    />
-                    <h4>Bench</h4>
-                    <PlayerList
-                      players={detail?.awayLineup?.bench ?? []}
-                      emptyLabel="No bench players listed."
-                    />
-                  </>
-                ) : (
-                  <>
-                    <h4>Registered Squad</h4>
-                    <PlayerList
-                      players={(awayClub?.squad ?? []).slice(0, 18)}
-                      emptyLabel={
-                        upcoming
-                          ? "Official lineups are published closer to kickoff (or require Football-Data.org Deep Data tier)."
-                          : "Lineups & bench unavailable for this match on the current Football-Data.org tier."
-                      }
-                    />
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="detail__section">
-              <h3>Injuries & Availability</h3>
-              {detail && detail.injuries.length > 0 ? (
-                <ul className="timeline">
-                  {detail.injuries.map((inj, idx) => (
-                    <li key={`${inj.player}-${idx}`}>
-                      <span className="timeline__min">✚</span>
-                      <span>
-                        <strong>{inj.player}</strong>
-                        {inj.reason ? ` · ${inj.reason}` : ""}
-                      </span>
-                      {inj.team && <span className="muted timeline__team">{inj.team}</span>}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted detail-empty-text">
-                  Football-Data.org does not include live injury or suspension lists on match endpoints.
-                </p>
-              )}
-            </div>
+            <PitchLineup
+              match={match}
+              detail={detail}
+              homeClub={homeClub}
+              awayClub={awayClub}
+              upcoming={upcoming}
+            />
           </div>
         )}
 
         {tab === "form" && (
           <div className="detail__tab-body">
+            <p className="muted detail-empty-text">
+              Showing each club&apos;s own last 5 matches played across competitions and next upcoming fixture.
+            </p>
             <div className="two-col-grid">
               {[
                 {
@@ -670,7 +600,7 @@ export function MatchDetailModal({
                     </p>
                   )}
 
-                  <h4>Last 5 Matches</h4>
+                  <h4>{team.shortName} — Last 5 Played</h4>
                   {info.lastFive.length === 0 ? (
                     <p className="muted detail-empty-text">No recent completed matches found.</p>
                   ) : (
@@ -717,37 +647,6 @@ export function MatchDetailModal({
                 </div>
               ))}
             </div>
-
-            {h2h && h2h.numberOfMatches > 0 && (
-              <div className="detail__section">
-                <h3>Head-to-Head ({h2h.numberOfMatches} meetings)</h3>
-                <div className="h2h-stats">
-                  <span>
-                    <strong>{h2h.homeWins}</strong> {match.home.shortName}
-                  </span>
-                  <span className="muted">
-                    <strong>{h2h.draws}</strong> Draws
-                  </span>
-                  <span>
-                    <strong>{h2h.awayWins}</strong> {match.away.shortName}
-                  </span>
-                </div>
-                {h2h.recentMatches.length > 0 && (
-                  <ul className="club-fixtures">
-                    {h2h.recentMatches.map((m) => (
-                      <li key={m.id}>
-                        <span className="muted">{formatDateTime(m.utcDate).split(",")[0]}</span>
-                        <span>
-                          {m.home.shortName} {m.score.fullTime.home ?? "—"} {m.away.shortName}{" "}
-                          {m.score.fullTime.away ?? "—"}
-                        </span>
-                        <span className="club-fixtures__score">{scoreText(m)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -786,6 +685,15 @@ export function MatchDetailModal({
             ) : (
               <p className="muted">No highlight video matched right now.</p>
             )}
+
+            <PitchLineup
+              match={match}
+              detail={detail}
+              homeClub={homeClub}
+              awayClub={awayClub}
+              upcoming={upcoming}
+              compact
+            />
           </div>
         )}
 

@@ -16,6 +16,7 @@ import type {
   TeamLineup,
 } from "../shared/types";
 import { buildDemoMatches } from "./demo";
+import { createEspnEnricher } from "./espn";
 import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizers";
 
 const MATCHES_ENDPOINT = "https://api.football-data.org/v4/matches";
@@ -338,6 +339,7 @@ export function createFeed(deps: FeedDependencies = {}) {
   const detailInFlight = new Map<number, Promise<CachedDetail>>();
   const h2hCache = new Map<number, CachedH2H>();
   const h2hInFlight = new Map<number, Promise<CachedH2H | null>>();
+  const espn = createEspnEnricher(fetchImpl, now);
 
   function buildRange(utcMs: number) {
     const todayUtc = new Date(utcMs).toISOString().slice(0, 10);
@@ -461,7 +463,9 @@ export function createFeed(deps: FeedDependencies = {}) {
     }
 
     const range = buildRange(currentMs);
-    const liveCacheControl = "no-store";
+    const liveCacheControl = forceFresh
+      ? "no-store"
+      : "public, s-maxage=6, stale-while-revalidate=20";
     const liveMessage = "Live scores from Football-Data.org.";
 
     const respond = (
@@ -526,6 +530,18 @@ export function createFeed(deps: FeedDependencies = {}) {
     }
   }
 
+  function mergeLineup(primary: TeamLineup | null, fallback: TeamLineup | null): TeamLineup | null {
+    if (!primary && !fallback) return null;
+    if (!primary) return fallback;
+    if (!fallback) return primary;
+    return {
+      coach: primary.coach ?? fallback.coach,
+      formation: primary.formation ?? fallback.formation,
+      lineup: primary.lineup.length > 0 ? primary.lineup : fallback.lineup,
+      bench: primary.bench.length > 0 ? primary.bench : fallback.bench,
+    };
+  }
+
   async function fetchMatchDetailUpstream(matchId: number): Promise<CachedDetail> {
     const res = await fetchImpl(`${MATCHES_ENDPOINT}/${matchId}`, {
       headers: {
@@ -543,9 +559,47 @@ export function createFeed(deps: FeedDependencies = {}) {
       throw new Error(`Football-Data.org responded with HTTP ${res.status}`);
     }
 
-    const body = await res.json();
+    const body = (await res.json()) as RawMatch;
+    let detail = normalizeMatchDetail(body, matchId);
+
+    const code = body?.competition?.code;
+    const utcDate = typeof body?.utcDate === "string" ? body.utcDate : null;
+    const needsEnrich =
+      !detail.homeLineup?.lineup.length ||
+      !detail.awayLineup?.lineup.length ||
+      detail.goals.length === 0;
+
+    if (needsEnrich && code && isCompetitionCode(code) && utcDate && body.homeTeam && body.awayTeam) {
+      const homeName = body.homeTeam.shortName?.trim() || body.homeTeam.name?.trim() || "";
+      const awayName = body.awayTeam.shortName?.trim() || body.awayTeam.name?.trim() || "";
+      if (homeName && awayName) {
+        const extras = await espn.findMatchExtras({
+          competition: code,
+          utcDate,
+          homeName,
+          awayName,
+        });
+        if (extras) {
+          detail = {
+            ...detail,
+            venue: detail.venue ?? extras.venue,
+            attendance: detail.attendance ?? extras.attendance,
+            goals: detail.goals.length > 0 ? detail.goals : extras.goals,
+            bookings: detail.bookings.length > 0 ? detail.bookings : extras.bookings,
+            substitutions:
+              detail.substitutions.length > 0 ? detail.substitutions : extras.substitutions,
+            homeLineup: mergeLineup(detail.homeLineup, extras.homeLineup),
+            awayLineup: mergeLineup(detail.awayLineup, extras.awayLineup),
+            injuries: detail.injuries.length > 0 ? detail.injuries : extras.injuries,
+            homeLastFive: extras.homeLastFive.length > 0 ? extras.homeLastFive : undefined,
+            awayLastFive: extras.awayLastFive.length > 0 ? extras.awayLastFive : undefined,
+          };
+        }
+      }
+    }
+
     const entry: CachedDetail = {
-      detail: normalizeMatchDetail(body, matchId),
+      detail,
       fetchedAt: now(),
     };
     detailCache.set(matchId, entry);
@@ -561,6 +615,10 @@ export function createFeed(deps: FeedDependencies = {}) {
       };
     }
 
+    const detailCacheControl = forceFresh
+      ? "no-store"
+      : "public, s-maxage=20, stale-while-revalidate=60";
+
     const currentMs = now();
     const cached = detailCache.get(matchId);
     const maxCacheAge = forceFresh ? FORCE_REFRESH_MIN_AGE_MS : CACHE_TTL_MS;
@@ -572,7 +630,7 @@ export function createFeed(deps: FeedDependencies = {}) {
           fetchedAt: new Date(cached.fetchedAt).toISOString(),
         },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: detailCacheControl,
       };
     }
 
@@ -592,7 +650,7 @@ export function createFeed(deps: FeedDependencies = {}) {
           fetchedAt: new Date(entry.fetchedAt).toISOString(),
         },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: detailCacheControl,
       };
     } catch {
       if (cached) {
@@ -631,7 +689,7 @@ export function createFeed(deps: FeedDependencies = {}) {
       return {
         payload: { state: "live", h2h: cached.h2h },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: "public, s-maxage=120, stale-while-revalidate=300",
       };
     }
 
@@ -662,7 +720,7 @@ export function createFeed(deps: FeedDependencies = {}) {
       return {
         payload: { state: entry ? "live" : "unavailable", h2h: entry?.h2h ?? null },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: entry ? "public, s-maxage=120, stale-while-revalidate=300" : "no-store",
       };
     } catch {
       return {

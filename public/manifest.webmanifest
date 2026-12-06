@@ -1,25 +1,40 @@
 {
-  "name": "Eddysports",
+  "id": "/",
+  "name": "Eddysports — Live Football & Streaming",
   "short_name": "Eddysports",
-  "description": "Live football scores, league tables, top scorers, and official highlights.",
+  "description": "Live football scores, lineups, league tables, highlights, and match streams.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#070B12",
   "theme_color": "#070B12",
+  "categories": ["sports"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/favicon.svg",

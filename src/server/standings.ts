@@ -206,7 +206,7 @@ export function createStandings(deps: StandingsDependencies = {}) {
           : "League tables from Football-Data.org.",
       },
       status: 200,
-      cacheControl: "no-store",
+      cacheControl: forceFresh || usedCache ? "no-store" : "public, s-maxage=30, stale-while-revalidate=90",
     };
   }
 

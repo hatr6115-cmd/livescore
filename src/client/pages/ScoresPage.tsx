@@ -21,6 +21,7 @@ import { fetchStreams } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { ClubModal } from "../ClubModal";
+import { FavoriteTeamsModal } from "../FavoriteTeamsModal";
 import { MatchRow, SkeletonList, useDocumentTitle } from "../components";
 import {
   matchInvolvesFollowedClub,
@@ -202,6 +203,7 @@ export function ScoresPage() {
     team: TeamInfo;
     competition: CompetitionCode;
   } | null>(null);
+  const [favoritePickerOpen, setFavoritePickerOpen] = useState(false);
   const [streams, setStreams] = useState<StreamMatch[]>([]);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
     searchParams.get("stream"),
@@ -336,19 +338,48 @@ export function ScoresPage() {
     [searchAndPinFiltered, statusFilter],
   );
 
+  const myTeamsMatches = useMemo(() => {
+    if (followedClubs.length === 0) return [];
+    return visibleMatches
+      .filter((m) => matchInvolvesFollowedClub(m, followedClubs))
+      .sort((a, b) => {
+        const aLive = isLive(a.status) ? 0 : 1;
+        const bLive = isLive(b.status) ? 0 : 1;
+        if (aLive !== bLive) return aLive - bLive;
+        return Date.parse(a.utcDate) - Date.parse(b.utcDate);
+      });
+  }, [visibleMatches, followedClubs]);
+
+  const favoriteFallbackMatches = useMemo(() => {
+    if (followedClubs.length === 0 || myTeamsMatches.length > 0 || myTeamsOnly || statusFilter !== "ALL" || query.trim() !== "" || pinnedOnly) {
+      return [];
+    }
+    const allFollowed = (payload?.matches ?? []).filter(
+      (m) =>
+        (competition === "ALL" || m.competition === competition) &&
+        matchInvolvesFollowedClub(m, followedClubs),
+    );
+    const live = allFollowed.filter((m) => isLive(m.status));
+    const next = allFollowed
+      .filter((m) => isUpcoming(m.status))
+      .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate))
+      .slice(0, 3);
+    const last = allFollowed
+      .filter((m) => isFinished(m.status))
+      .sort((a, b) => Date.parse(b.utcDate) - Date.parse(a.utcDate))
+      .slice(0, 2);
+    const merged = new Map<number, MatchItem>();
+    for (const m of [...live, ...next, ...last]) merged.set(m.id, m);
+    return Array.from(merged.values());
+  }, [payload?.matches, followedClubs, myTeamsMatches.length, myTeamsOnly, statusFilter, query, pinnedOnly, competition]);
+
   const liveNowMatches = useMemo(() => {
     if (statusFilter !== "ALL") return [];
+    const favIds = new Set(myTeamsMatches.map((m) => m.id));
     return visibleMatches
-      .filter((m) => isLive(m.status))
+      .filter((m) => isLive(m.status) && !favIds.has(m.id))
       .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate));
-  }, [visibleMatches, statusFilter]);
-
-  const myTeamsMatches = useMemo(() => {
-    if (statusFilter !== "ALL" || myTeamsOnly || followedClubs.length === 0) return [];
-    return visibleMatches
-      .filter((m) => !isLive(m.status) && matchInvolvesFollowedClub(m, followedClubs))
-      .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate));
-  }, [visibleMatches, statusFilter, myTeamsOnly, followedClubs]);
+  }, [visibleMatches, statusFilter, myTeamsMatches]);
 
   const grouped = useMemo(() => {
     const excludedIds = new Set<number>([
@@ -475,7 +506,14 @@ export function ScoresPage() {
                   aria-pressed={myTeamsOnly}
                   onClick={() => setMyTeamsOnly((v) => !v)}
                 >
-                  ♥ My Teams ({myTeamsCountOnDay})
+                  ★ Favorites ({followedClubs.length > 0 ? myTeamsCountOnDay : "0"})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setFavoritePickerOpen(true)}
+                >
+                  ♥ Pick Team
                 </button>
                 <button
                   type="button"
@@ -556,18 +594,49 @@ export function ScoresPage() {
                   : `${visibleMatches.length} ${visibleMatches.length === 1 ? "match" : "matches"}`}
               </p>
 
+              {followedClubs.length === 0 && !isInitialLoading && (
+                <div className="fav-banner">
+                  <div className="fav-banner__text">
+                    <strong>★ Pin your favorite team at the top</strong>
+                    <span className="muted">
+                      Choose your club(s) so their live scores and fixtures stay right at the top.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => setFavoritePickerOpen(true)}
+                  >
+                    Choose Favorite Team
+                  </button>
+                </div>
+              )}
+
               {isInitialLoading ? (
                 <SkeletonList />
-              ) : liveNowMatches.length > 0 || myTeamsMatches.length > 0 || grouped.length > 0 ? (
+              ) : myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0 || liveNowMatches.length > 0 || grouped.length > 0 ? (
                 <>
-                  {liveNowMatches.length > 0 && (
-                    <section className="group group--live" aria-label="Live now">
+                  {(myTeamsMatches.length > 0 || favoriteFallbackMatches.length > 0) && (
+                    <section className="group group--teams group--favorites" aria-label="Favorite teams">
                       <header className="group__head">
-                        <h3>Live Now</h3>
-                        <span className="muted">In play</span>
-                        <span className="tag tag--live">{liveNowMatches.length}</span>
+                        <h3>★ Favorite Teams</h3>
+                        <span className="muted">
+                          {myTeamsMatches.length > 0
+                            ? followedClubs.join(", ")
+                            : "Next & recent for your clubs"}
+                        </span>
+                        <button
+                          type="button"
+                          className="group__edit-btn"
+                          onClick={() => setFavoritePickerOpen(true)}
+                        >
+                          Edit teams
+                        </button>
+                        <span className="tag tag--amber">
+                          {(myTeamsMatches.length > 0 ? myTeamsMatches : favoriteFallbackMatches).length}
+                        </span>
                       </header>
-                      {liveNowMatches.map((match) => {
+                      {(myTeamsMatches.length > 0 ? myTeamsMatches : favoriteFallbackMatches).map((match) => {
                         const s = streamForMatch(match);
                         return (
                           <MatchRow
@@ -583,14 +652,14 @@ export function ScoresPage() {
                       })}
                     </section>
                   )}
-                  {myTeamsMatches.length > 0 && (
-                    <section className="group group--teams" aria-label="My teams">
+                  {liveNowMatches.length > 0 && (
+                    <section className="group group--live" aria-label="Live now">
                       <header className="group__head">
-                        <h3>My Teams</h3>
-                        <span className="muted">Followed clubs</span>
-                        <span className="tag tag--amber">{myTeamsMatches.length}</span>
+                        <h3>Live Now</h3>
+                        <span className="muted">In play</span>
+                        <span className="tag tag--live">{liveNowMatches.length}</span>
                       </header>
-                      {myTeamsMatches.map((match) => {
+                      {liveNowMatches.map((match) => {
                         const s = streamForMatch(match);
                         return (
                           <MatchRow
@@ -694,6 +763,16 @@ export function ScoresPage() {
           followed={isClubFollowed(activeClub.team)}
           onToggleFollow={toggleFollowClub}
           onClose={() => setActiveClub(null)}
+        />
+      )}
+
+      {favoritePickerOpen && (
+        <FavoriteTeamsModal
+          matches={payload?.matches ?? []}
+          followedClubs={followedClubs}
+          isClubFollowed={isClubFollowed}
+          onToggleFollow={toggleFollowClub}
+          onClose={() => setFavoritePickerOpen(false)}
         />
       )}
     </>

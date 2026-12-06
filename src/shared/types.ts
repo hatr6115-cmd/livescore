@@ -69,6 +69,12 @@ export interface LineupPlayer {
   name: string;
   position: string | null;
   shirtNumber: number | null;
+  formationPlace?: number | null;
+  goals?: number;
+  yellowCards?: number;
+  redCard?: boolean;
+  subbedInMinute?: string | null;
+  subbedOutMinute?: string | null;
 }
 
 export interface TeamLineup {
@@ -102,6 +108,8 @@ export interface MatchDetail {
   homeLineup: TeamLineup | null;
   awayLineup: TeamLineup | null;
   injuries: MatchInjury[];
+  homeLastFive?: MatchItem[];
+  awayLastFive?: MatchItem[];
 }
 
 export interface MatchesPayload {

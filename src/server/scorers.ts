@@ -115,7 +115,7 @@ export function createScorers(deps: ScorersDependencies = {}) {
           message: "Sample top scorers — no live data is connected.",
         },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: forceFresh ? "no-store" : "public, s-maxage=60, stale-while-revalidate=180",
       };
     }
 
@@ -133,7 +133,7 @@ export function createScorers(deps: ScorersDependencies = {}) {
           message: "Top scorers from Football-Data.org.",
         },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: forceFresh ? "no-store" : "public, s-maxage=60, stale-while-revalidate=180",
       };
     }
 
@@ -148,7 +148,7 @@ export function createScorers(deps: ScorersDependencies = {}) {
           message: "Top scorers from Football-Data.org.",
         },
         status: 200,
-        cacheControl: "no-store",
+        cacheControl: forceFresh ? "no-store" : "public, s-maxage=60, stale-while-revalidate=180",
       };
     } catch (err) {
       if (cached) {

@@ -17,23 +17,50 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+function isStandaloneMode(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
+function detectIos(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function Header() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installed, setInstalled] = useState(isStandaloneMode);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const isIos = detectIos();
 
   useEffect(() => {
     const handler = (event: Event) => {
       event.preventDefault();
       setInstallPrompt(event as BeforeInstallPromptEvent);
     };
+    const installedHandler = () => setInstalled(true);
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
+    window.addEventListener("appinstalled", installedHandler);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      window.removeEventListener("appinstalled", installedHandler);
+    };
   }, []);
 
   const handleInstall = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    await installPrompt.userChoice.catch(() => {});
-    setInstallPrompt(null);
+    if (installPrompt) {
+      await installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => {});
+      setInstallPrompt(null);
+      return;
+    }
+    setShowInstallHelp(true);
   };
 
   return (
@@ -69,13 +96,45 @@ export function Header() {
           </NavLink>
         </nav>
         <div className="site-header__right">
-          {installPrompt && (
+          {!installed && (installPrompt || isIos) && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={handleInstall}>
-              Install
+              Install App
             </button>
           )}
         </div>
       </div>
+
+      {showInstallHelp && (
+        <Modal title="Install Eddysports App" onClose={() => setShowInstallHelp(false)}>
+          <div className="detail">
+            {isIos ? (
+              <ol className="install-steps">
+                <li>
+                  Tap the <strong>Share</strong> icon (square with arrow ↑) in Safari&apos;s toolbar.
+                </li>
+                <li>
+                  Scroll down and tap <strong>Add to Home Screen</strong>.
+                </li>
+                <li>
+                  Tap <strong>Add</strong> in the top corner to install Eddysports on your iPhone or iPad.
+                </li>
+              </ol>
+            ) : (
+              <ol className="install-steps">
+                <li>Open your browser menu (⋮ in Chrome or Edge).</li>
+                <li>
+                  Select <strong>Install Eddysports</strong> or <strong>Add to Home screen</strong>.
+                </li>
+              </ol>
+            )}
+            <div className="detail__actions">
+              <button type="button" className="btn btn--sm" onClick={() => setShowInstallHelp(false)}>
+                Got it
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </header>
   );
 }
@@ -139,19 +198,24 @@ export function MatchRow({
   const label = `${match.home.name} ${scored ? scoreText(match) : "versus"} ${match.away.name}, ${statusText(match)}`;
   const homeGoals = match.score.fullTime.home;
   const awayGoals = match.score.fullTime.away;
+  const homeWon = scored && homeGoals !== null && awayGoals !== null && homeGoals > awayGoals;
+  const awayWon = scored && homeGoals !== null && awayGoals !== null && awayGoals > homeGoals;
 
   return (
     <div className={`match-row${live ? " match--live" : ""}${goalFlash ? " match--goal" : ""}`}>
       <button type="button" className="match" onClick={() => onOpen(match)} aria-label={label}>
         <span className="match__time">
-          <span className={live ? "live-text" : undefined}>{statusLabel(match)}</span>
+          <span className={live ? "live-text live-time-pill" : undefined}>
+            {live && <span className="live-dot" aria-hidden="true" />}
+            {statusLabel(match)}
+          </span>
           {goalFlash ? (
             <span className="goal-pill">GOAL!</span>
           ) : (
             !upcoming && <span className="match__kickoff">{formatTime(match.utcDate)}</span>
           )}
         </span>
-        <span className="team team--home">
+        <span className={`team team--home${homeWon ? " team--winner" : awayWon ? " team--loser" : ""}`}>
           <Crest team={match.home} />
           <span className="team__name">{match.home.shortName}</span>
           {scored && <span className={`team__score${live ? " is-live" : ""}`}>{homeGoals}</span>}
@@ -159,7 +223,7 @@ export function MatchRow({
         <span className="match__sep" aria-hidden="true">
           {scored ? "–" : "vs"}
         </span>
-        <span className="team team--away">
+        <span className={`team team--away${awayWon ? " team--winner" : homeWon ? " team--loser" : ""}`}>
           {scored && <span className={`team__score${live ? " is-live" : ""}`}>{awayGoals}</span>}
           <Crest team={match.away} />
           <span className="team__name">{match.away.shortName}</span>
