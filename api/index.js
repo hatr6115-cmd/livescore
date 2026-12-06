@@ -751,6 +751,258 @@ function createFeed(deps = {}) {
   };
 }
 
+// src/server/preview.ts
+var MATCHES_ENDPOINT2 = "https://api.football-data.org/v4/matches";
+var TEAMS_ENDPOINT = "https://api.football-data.org/v4/teams";
+var PREVIEW_TTL_MS = 6e4;
+var RECENT_TTL_MS = 5 * 6e4;
+var RECENT_LIMIT = 5;
+var XI_SIZE = 11;
+var UNFOLD_HEADERS = { "X-Unfold-Lineups": "true" };
+function trimmedString(value) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+function toKeyedPlayer(raw) {
+  const p = raw;
+  const name = trimmedString(p?.name);
+  if (!name) return null;
+  const id = numOrNull(p?.id);
+  return {
+    key: id !== null ? `id:${id}` : `name:${name}`,
+    player: {
+      name,
+      shirtNumber: numOrNull(p?.shirtNumber),
+      position: trimmedString(p?.position)
+    }
+  };
+}
+function toPlayers(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(toKeyedPlayer).filter((entry) => entry !== null).map((entry) => entry.player);
+}
+function positionRank(position) {
+  const p = (position ?? "").toLowerCase();
+  if (p.includes("goal")) return 0;
+  if (p.includes("def") || p.includes("back")) return 1;
+  if (p.includes("mid")) return 2;
+  if (p.includes("off") || p.includes("att") || p.includes("for") || p.includes("wing") || p.includes("strik")) {
+    return 3;
+  }
+  return 4;
+}
+function sideFor(match, teamId) {
+  if (numOrNull(match.homeTeam?.id) === teamId) return match.homeTeam ?? null;
+  if (numOrNull(match.awayTeam?.id) === teamId) return match.awayTeam ?? null;
+  return null;
+}
+function resultFor(match, teamId) {
+  const code = match.competition?.code;
+  if (!code || !isCompetitionCode(code)) return null;
+  if (typeof match.id !== "number" || typeof match.utcDate !== "string") return null;
+  if (Number.isNaN(Date.parse(match.utcDate))) return null;
+  const homeSide = match.homeTeam;
+  const awaySide = match.awayTeam;
+  if (!homeSide || !awaySide) return null;
+  const isHome = numOrNull(homeSide.id) === teamId;
+  const isAway = numOrNull(awaySide.id) === teamId;
+  if (!isHome && !isAway) return null;
+  const homeGoals = numOrNull(match.score?.fullTime?.home);
+  const awayGoals = numOrNull(match.score?.fullTime?.away);
+  if (homeGoals === null || awayGoals === null) return null;
+  const goalsFor = isHome ? homeGoals : awayGoals;
+  const goalsAgainst = isHome ? awayGoals : homeGoals;
+  const result = goalsFor > goalsAgainst ? "W" : goalsFor === goalsAgainst ? "D" : "L";
+  return {
+    id: match.id,
+    utcDate: match.utcDate,
+    competition: code,
+    opponent: normalizeTeam(isHome ? awaySide : homeSide),
+    home: isHome,
+    goalsFor,
+    goalsAgainst,
+    result
+  };
+}
+function recentRows(matches, teamId) {
+  const rows = [];
+  for (const match of matches) {
+    const result = resultFor(match, teamId);
+    if (result) rows.push({ match, result });
+  }
+  rows.sort((a, b) => Date.parse(b.result.utcDate) - Date.parse(a.result.utcDate));
+  return rows.slice(0, RECENT_LIMIT);
+}
+function officialLineup(side) {
+  const startingXI = toPlayers(side.lineup);
+  if (startingXI.length === 0) return null;
+  return {
+    status: "official",
+    formation: trimmedString(side.formation),
+    coach: trimmedString(side.coach?.name),
+    startingXI,
+    bench: toPlayers(side.bench),
+    basedOnMatches: 0
+  };
+}
+function predictedLineup(rows, teamId) {
+  const counts = /* @__PURE__ */ new Map();
+  const formations = /* @__PURE__ */ new Map();
+  let basedOn = 0;
+  rows.forEach((row, idx) => {
+    const side = sideFor(row.match, teamId);
+    if (!side || !Array.isArray(side.lineup)) return;
+    const starters = side.lineup.map(toKeyedPlayer).filter((entry) => entry !== null);
+    if (starters.length === 0) return;
+    basedOn++;
+    const formation2 = trimmedString(side.formation);
+    if (formation2) formations.set(formation2, (formations.get(formation2) ?? 0) + 1);
+    for (const { key, player } of starters) {
+      const entry = counts.get(key);
+      if (entry) entry.count++;
+      else counts.set(key, { player, count: 1, firstSeen: idx });
+    }
+  });
+  if (basedOn === 0) {
+    return { status: "unavailable", formation: null, coach: null, startingXI: [], bench: [], basedOnMatches: 0 };
+  }
+  const ranked = [...counts.values()].sort((a, b) => b.count - a.count || a.firstSeen - b.firstSeen);
+  let xi = ranked.slice(0, XI_SIZE);
+  if (!xi.some((entry) => positionRank(entry.player.position) === 0)) {
+    const keeper = ranked.find((entry) => positionRank(entry.player.position) === 0);
+    if (keeper) xi = [...xi.slice(0, XI_SIZE - 1), keeper];
+  }
+  const formation = [...formations.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const startingXI = xi.map((entry) => entry.player).sort((a, b) => positionRank(a.position) - positionRank(b.position));
+  return {
+    status: "predicted",
+    formation,
+    coach: null,
+    startingXI,
+    bench: [],
+    basedOnMatches: basedOn
+  };
+}
+function buildTeamPreview(side, teamId, recentMatches) {
+  const rows = recentRows(recentMatches, teamId);
+  const recent = rows.map((row) => row.result);
+  return {
+    team: normalizeTeam(side),
+    form: recent.slice().reverse().map((r) => r.result),
+    recent,
+    lineup: officialLineup(side) ?? predictedLineup(rows, teamId)
+  };
+}
+function createPreview(deps = {}) {
+  const now = deps.now ?? Date.now;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const token = deps.token?.trim() || void 0;
+  const previewCache = /* @__PURE__ */ new Map();
+  const previewInFlight = /* @__PURE__ */ new Map();
+  const recentCache = /* @__PURE__ */ new Map();
+  const recentInFlight = /* @__PURE__ */ new Map();
+  async function getJson(url, timeoutMs) {
+    const res = await fetchImpl(url, {
+      headers: {
+        "X-Auth-Token": token ?? "",
+        Accept: "application/json",
+        ...UNFOLD_HEADERS
+      },
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!res.ok) {
+      throw new Error(`Football-Data.org responded with HTTP ${res.status}`);
+    }
+    return res.json();
+  }
+  async function recentMatchesFor(teamId) {
+    const cached = recentCache.get(teamId);
+    if (cached && now() - cached.fetchedAt < RECENT_TTL_MS) return cached.matches;
+    let pending = recentInFlight.get(teamId);
+    if (!pending) {
+      pending = (async () => {
+        const body = await getJson(
+          `${TEAMS_ENDPOINT}/${teamId}/matches?status=FINISHED&limit=${RECENT_LIMIT}`,
+          8e3
+        );
+        const matches = Array.isArray(body?.matches) ? body.matches : [];
+        recentCache.set(teamId, { matches, fetchedAt: now() });
+        return matches;
+      })().finally(() => {
+        recentInFlight.delete(teamId);
+      });
+      recentInFlight.set(teamId, pending);
+    }
+    try {
+      return await pending;
+    } catch {
+      return cached?.matches ?? [];
+    }
+  }
+  async function buildPreview(matchId) {
+    const detail = await getJson(`${MATCHES_ENDPOINT2}/${matchId}`, 8e3);
+    const homeSide = detail?.homeTeam;
+    const awaySide = detail?.awayTeam;
+    const homeId = numOrNull(homeSide?.id);
+    const awayId = numOrNull(awaySide?.id);
+    if (!homeSide || !awaySide || homeId === null || awayId === null) {
+      throw new Error("Football-Data.org match is missing team ids");
+    }
+    const [homeRecent, awayRecent] = await Promise.all([
+      recentMatchesFor(homeId),
+      recentMatchesFor(awayId)
+    ]);
+    const entry = {
+      preview: {
+        home: buildTeamPreview(homeSide, homeId, homeRecent),
+        away: buildTeamPreview(awaySide, awayId, awayRecent)
+      },
+      fetchedAt: now()
+    };
+    previewCache.set(matchId, entry);
+    return entry;
+  }
+  function livePayload(entry) {
+    return {
+      state: "live",
+      preview: entry.preview,
+      fetchedAt: new Date(entry.fetchedAt).toISOString()
+    };
+  }
+  async function getMatchPreview(matchId) {
+    if (!token) {
+      return {
+        payload: { state: "demo", preview: null, fetchedAt: null },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+    const cached = previewCache.get(matchId);
+    if (cached && now() - cached.fetchedAt < PREVIEW_TTL_MS) {
+      return { payload: livePayload(cached), status: 200, cacheControl: "no-store" };
+    }
+    try {
+      let pending = previewInFlight.get(matchId);
+      if (!pending) {
+        pending = buildPreview(matchId).finally(() => {
+          previewInFlight.delete(matchId);
+        });
+        previewInFlight.set(matchId, pending);
+      }
+      return { payload: livePayload(await pending), status: 200, cacheControl: "no-store" };
+    } catch {
+      if (cached) {
+        return { payload: livePayload(cached), status: 200, cacheControl: "no-store" };
+      }
+      return {
+        payload: { state: "unavailable", preview: null, fetchedAt: null },
+        status: 200,
+        cacheControl: "no-store"
+      };
+    }
+  }
+  return { getMatchPreview };
+}
+
 // src/server/scorers.ts
 var SCORERS_ENDPOINT = "https://api.football-data.org/v4/competitions";
 var SCORERS_CACHE_TTL_MS = 6e4;
@@ -1286,7 +1538,7 @@ function createStreams(deps = {}) {
 }
 
 // src/server/teams.ts
-var TEAMS_ENDPOINT = "https://api.football-data.org/v4/teams";
+var TEAMS_ENDPOINT2 = "https://api.football-data.org/v4/teams";
 var TEAM_CACHE_TTL_MS = 6e4;
 function createTeams(deps = {}) {
   const now = deps.now ?? Date.now;
@@ -1300,11 +1552,11 @@ function createTeams(deps = {}) {
       Accept: "application/json"
     };
     const [teamRes, matchesRes] = await Promise.all([
-      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}`, {
+      fetchImpl(`${TEAMS_ENDPOINT2}/${teamId}`, {
         headers,
         signal: AbortSignal.timeout(8e3)
       }),
-      fetchImpl(`${TEAMS_ENDPOINT}/${teamId}/matches?limit=10`, {
+      fetchImpl(`${TEAMS_ENDPOINT2}/${teamId}/matches?limit=10`, {
         headers,
         signal: AbortSignal.timeout(8e3)
       }).catch(() => null)
@@ -1577,6 +1829,7 @@ var feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 var standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
 var scorers = createScorers({ token: process.env.FOOTBALL_DATA_TOKEN });
 var teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
+var preview = createPreview({ token: process.env.FOOTBALL_DATA_TOKEN });
 var videos = createVideosFeed();
 var streams = createStreams({ apiKey: process.env.RAPIDAPI_KEY });
 function parseTzOffset(raw) {
@@ -1597,6 +1850,13 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
   }
   const fresh = c.req.query("fresh") === "1";
   const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
+  return c.json(payload, status, { "Cache-Control": cacheControl });
+}).get("/matches/:id/preview", async (c) => {
+  const matchId = Number(c.req.param("id"));
+  if (!Number.isInteger(matchId) || matchId <= 0) {
+    return c.json({ error: "Invalid match id" }, 400);
+  }
+  const { payload, status, cacheControl } = await preview.getMatchPreview(matchId);
   return c.json(payload, status, { "Cache-Control": cacheControl });
 }).get("/matches/:id/head2head", async (c) => {
   const matchId = Number(c.req.param("id"));

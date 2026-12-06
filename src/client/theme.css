@@ -983,3 +983,131 @@ body {
     white-space: nowrap;
   }
 }
+
+/* ---------- Match preview: lineups and form ---------- */
+
+.preview-lineups,
+.preview-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.preview-lineup,
+.preview-form {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.preview-lineup {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(15, 23, 36, 0.6);
+}
+
+.preview-lineup__head,
+.preview-form__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.preview-form__head {
+  justify-content: flex-start;
+}
+
+.preview-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.preview-badge--official {
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.4);
+  background: var(--accent-soft);
+}
+
+.preview-badge--predicted {
+  color: var(--gold);
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.preview-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.preview-xi {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.preview-xi li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.preview-xi__num {
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-xi__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-xi__pos {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.preview-bench-title {
+  margin: 4px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.preview-bench {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.preview-form .club-fixtures li {
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+}
+
+@media (max-width: 600px) {
+  .preview-lineups,
+  .preview-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

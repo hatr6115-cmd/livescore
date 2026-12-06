@@ -15,11 +15,13 @@ import {
   type MatchDetailPayload,
   type MatchesPayload,
   type MatchItem,
+  type MatchPreviewPayload,
   type StatusFilter,
   type StreamMatch,
   type TeamInfo,
+  type TeamPreview,
 } from "../../shared/types";
-import { fetchMatchDetail, fetchMatchHeadToHead, fetchStreams } from "../api";
+import { fetchMatchDetail, fetchMatchHeadToHead, fetchMatchPreview, fetchStreams } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { ClubModal } from "../ClubModal";
@@ -184,6 +186,103 @@ function sourceLabel(state: MatchesPayload["state"], fetchedAt: string | null): 
   return state === "cached" ? `Football-Data.org · cached${updated}` : `Football-Data.org · live${updated}`;
 }
 
+// Lineups and form move while a match is upcoming, so the modal re-checks once a minute.
+const PREVIEW_POLL_MS = 60_000;
+
+// Keep polling until both lineups are official, or the match is over.
+function previewNeedsPolling(status: MatchItem["status"], preview: MatchPreviewPayload | null): boolean {
+  if (status === "FINISHED" || status === "AWARDED" || status === "CANCELLED") return false;
+  if (!preview || preview.state !== "live" || !preview.preview) return true;
+  return (
+    preview.preview.home.lineup.status !== "official" ||
+    preview.preview.away.lineup.status !== "official"
+  );
+}
+
+function LineupColumn({ side }: { side: TeamPreview }) {
+  const { lineup } = side;
+  return (
+    <div className="preview-lineup">
+      <div className="preview-lineup__head">
+        <strong>{side.team.shortName}</strong>
+        {lineup.status !== "unavailable" && (
+          <span className={`preview-badge preview-badge--${lineup.status}`}>
+            {lineup.status === "official" ? "Official" : "Predicted"}
+          </span>
+        )}
+      </div>
+      {lineup.status === "unavailable" ? (
+        <p className="muted preview-note">Not available yet.</p>
+      ) : (
+        <>
+          <p className="muted preview-note">
+            {lineup.formation ? `Formation ${lineup.formation}` : "Formation not published"}
+            {lineup.coach ? ` · ${lineup.coach}` : ""}
+            {lineup.status === "predicted"
+              ? ` · from last ${lineup.basedOnMatches} ${lineup.basedOnMatches === 1 ? "match" : "matches"}`
+              : ""}
+          </p>
+          <ol className="preview-xi">
+            {lineup.startingXI.map((player, idx) => (
+              <li key={`${player.name}-${idx}`}>
+                <span className="preview-xi__num">{player.shirtNumber ?? ""}</span>
+                <span className="preview-xi__name">{player.name}</span>
+                {player.position && <span className="preview-xi__pos">{player.position}</span>}
+              </li>
+            ))}
+          </ol>
+          {lineup.bench.length > 0 && (
+            <>
+              <p className="preview-bench-title">Bench</p>
+              <p className="muted preview-bench">{lineup.bench.map((p) => p.name).join(", ")}</p>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+const shortDateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const shortDate = (iso: string): string => shortDateFmt.format(new Date(iso));
+
+function FormColumn({ side }: { side: TeamPreview }) {
+  return (
+    <div className="preview-form">
+      <div className="preview-form__head">
+        <strong>{side.team.shortName}</strong>
+        {side.form.length > 0 ? (
+          <span className="form" aria-label={`Last ${side.form.length}, oldest first: ${side.form.join(", ")}`}>
+            {side.form.map((res, idx) => (
+              <span key={idx} className={`form-chip form-chip--${res.toLowerCase()}`}>
+                {res}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="muted">No recent results</span>
+        )}
+      </div>
+      {side.recent.length > 0 && (
+        <ul className="club-fixtures">
+          {side.recent.map((r) => (
+            <li key={r.id}>
+              <span className="muted">{shortDate(r.utcDate)}</span>
+              <span>
+                <span className={`form-chip form-chip--${r.result.toLowerCase()}`}>{r.result}</span>{" "}
+                {r.home ? "vs" : "at"} {r.opponent.shortName}
+              </span>
+              <span className="club-fixtures__score">
+                {r.goalsFor ?? "–"}–{r.goalsAgainst ?? "–"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function MatchDetailModal({
   match,
   payload,
@@ -216,6 +315,8 @@ function MatchDetailModal({
   const [h2hPayload, setH2hPayload] = useState<HeadToHeadPayload | null>(null);
   const [loadingExtra, setLoadingExtra] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [preview, setPreview] = useState<MatchPreviewPayload | null>(null);
+  const [previewTick, setPreviewTick] = useState(0);
 
   const handleCopyMatchLink = async () => {
     try {
@@ -253,9 +354,37 @@ function MatchDetailModal({
     return () => controller.abort();
   }, [match.id, payload.state]);
 
+  // Lineups and form: fetched on open, then re-fetched every minute until lineups are official.
+  useEffect(() => {
+    if (payload.state === "demo") {
+      setPreview(null);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    fetchMatchPreview(match.id, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setPreview(res);
+        if (previewNeedsPolling(match.status, res)) {
+          timer = setTimeout(() => setPreviewTick((t) => t + 1), PREVIEW_POLL_MS);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [match.id, match.status, payload.state, previewTick]);
+
   const detail = extra?.detail ?? null;
   const h2h = h2hPayload?.h2h ?? null;
   const venue = detail?.venue ?? match.venue;
+  const showPreview = payload.state !== "demo" && preview?.state !== "demo";
+  const teamPreview = preview?.state === "live" ? preview.preview : null;
+  const previewFailed = preview?.state === "unavailable";
+  const previewPolling = previewNeedsPolling(match.status, preview);
 
   return (
     <Modal title={comp ? `${comp.name} · ${comp.area}` : "Match"} onClose={onClose}>
@@ -360,6 +489,41 @@ function MatchDetailModal({
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {showPreview && (
+          <div className="detail__section">
+            <h3>Lineups</h3>
+            {teamPreview ? (
+              <div className="preview-lineups">
+                <LineupColumn side={teamPreview.home} />
+                <LineupColumn side={teamPreview.away} />
+              </div>
+            ) : (
+              <p className="muted preview-note">
+                {previewFailed ? "Lineups could not be loaded." : "Loading lineups…"}
+              </p>
+            )}
+            {previewPolling && (
+              <p className="muted preview-note">Updates automatically when official lineups are released.</p>
+            )}
+          </div>
+        )}
+
+        {showPreview && (
+          <div className="detail__section">
+            <h3>Form · last 5</h3>
+            {teamPreview ? (
+              <div className="preview-form-grid">
+                <FormColumn side={teamPreview.home} />
+                <FormColumn side={teamPreview.away} />
+              </div>
+            ) : (
+              <p className="muted preview-note">
+                {previewFailed ? "Form could not be loaded." : "Loading form…"}
+              </p>
+            )}
           </div>
         )}
 
@@ -950,6 +1114,7 @@ export function ScoresPage() {
 
       {activeMatch && payload && (
         <MatchDetailModal
+          key={activeMatch.id}
           match={activeMatch}
           payload={payload}
           pinned={isPinned(activeMatch.id)}

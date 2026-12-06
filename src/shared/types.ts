@@ -227,3 +227,50 @@ export function isFinished(status: MatchStatus): boolean {
 export function isUpcoming(status: MatchStatus): boolean {
   return status === "SCHEDULED" || status === "TIMED";
 }
+
+export interface RecentResult {
+  id: number;
+  utcDate: string;
+  competition: CompetitionCode;
+  opponent: TeamInfo;
+  home: boolean;
+  goalsFor: number | null;
+  goalsAgainst: number | null;
+  result: FormResult;
+}
+
+export interface LineupPlayer {
+  name: string;
+  shirtNumber: number | null;
+  position: string | null;
+}
+
+export type LineupStatus = "official" | "predicted" | "unavailable";
+
+export interface TeamLineup {
+  status: LineupStatus;
+  formation: string | null;
+  coach: string | null;
+  startingXI: LineupPlayer[];
+  bench: LineupPlayer[];
+  // How many recent matches a predicted XI was built from.
+  basedOnMatches: number;
+}
+
+export interface TeamPreview {
+  team: TeamInfo;
+  form: FormResult[];
+  recent: RecentResult[];
+  lineup: TeamLineup;
+}
+
+export interface MatchPreview {
+  home: TeamPreview;
+  away: TeamPreview;
+}
+
+export interface MatchPreviewPayload {
+  state: "live" | "demo" | "unavailable";
+  preview: MatchPreview | null;
+  fetchedAt: string | null;
+}

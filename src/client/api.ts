@@ -4,6 +4,7 @@ import type {
   CompetitionCode,
   HeadToHeadPayload,
   MatchDetailPayload,
+  MatchPreviewPayload,
   MatchesPayload,
   ScorersPayload,
   StandingsPayload,
@@ -72,6 +73,27 @@ export async function fetchMatchDetail(
   } catch (err) {
     if (signal?.aborted) throw err;
     return { state: "basic", detail: null, fetchedAt: null };
+  }
+}
+
+export async function fetchMatchPreview(
+  matchId: number,
+  signal?: AbortSignal,
+): Promise<MatchPreviewPayload> {
+  try {
+    const res = await fetch(`/api/matches/${matchId}/preview`, {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const body = (await res.json()) as MatchPreviewPayload;
+    if (!body || typeof body.state !== "string") {
+      return { state: "unavailable", preview: null, fetchedAt: null };
+    }
+    return body;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "unavailable", preview: null, fetchedAt: null };
   }
 }
 
