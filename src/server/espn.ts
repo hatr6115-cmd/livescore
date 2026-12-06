@@ -10,7 +10,16 @@ import type {
   TeamLineup,
 } from "../shared/types";
 import { addDaysKey } from "../shared/dates";
-import { numOrNull } from "./normalizers";
+function espnNum(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
 
 const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer";
 
@@ -219,12 +228,12 @@ function parseRosterBlock(block?: EspnRosterBlock): TeamLineup | null {
     }
 
     const pos = entry.position?.abbreviation?.trim() || null;
-    const fpRaw = numOrNull(entry.formationPlace);
+    const fpRaw = espnNum(entry.formationPlace);
     const player: LineupPlayer = {
-      id: numOrNull(entry.athlete?.id),
+      id: espnNum(entry.athlete?.id),
       name,
       position: pos && pos !== "SUB" ? pos : entry.position?.displayName?.trim() || pos,
-      shirtNumber: numOrNull(entry.jersey),
+      shirtNumber: espnNum(entry.jersey),
       formationPlace: fpRaw && fpRaw > 0 ? fpRaw : null,
       ...(goals > 0 ? { goals } : {}),
       ...(yellowCards > 0 ? { yellowCards } : {}),
@@ -264,7 +273,7 @@ function parseLastFiveBlock(block: EspnLastFiveBlock | undefined, fallbackComp: 
   const teamInitials = (block.team.abbreviation?.trim() || teamShort.slice(0, 3)).toUpperCase();
   const teamCrest = block.team.logo || block.team.logos?.[0]?.href || null;
   const thisTeam = {
-    id: numOrNull(block.team.id),
+    id: espnNum(block.team.id),
     name: teamName,
     shortName: teamShort,
     initials: teamInitials,
@@ -275,7 +284,7 @@ function parseLastFiveBlock(block: EspnLastFiveBlock | undefined, fallbackComp: 
     const oppName = ev.opponent?.displayName?.trim() || "Opponent";
     const oppInitials = (ev.opponent?.abbreviation?.trim() || oppName.slice(0, 3)).toUpperCase();
     const opp = {
-      id: numOrNull(ev.opponent?.id),
+      id: espnNum(ev.opponent?.id),
       name: oppName,
       shortName: oppName,
       initials: oppInitials,
@@ -283,11 +292,11 @@ function parseLastFiveBlock(block: EspnLastFiveBlock | undefined, fallbackComp: 
     };
 
     const isAway = ev.atVs === "@";
-    const homeScore = numOrNull(ev.homeTeamScore);
-    const awayScore = numOrNull(ev.awayTeamScore);
+    const homeScore = espnNum(ev.homeTeamScore);
+    const awayScore = espnNum(ev.awayTeamScore);
 
     return {
-      id: numOrNull(ev.id) ?? 9_000_000 + idx,
+      id: espnNum(ev.id) ?? 9_000_000 + idx,
       competition: inferCompetitionCode(ev.competitionName || ev.leagueName || ev.leagueAbbreviation, fallbackComp),
       utcDate: ev.gameDate || new Date().toISOString(),
       status: "FINISHED" as const,
@@ -403,7 +412,7 @@ function normalizeEspnSummary(
 
   return {
     venue: sum.gameInfo?.venue?.fullName?.trim() || sum.gameInfo?.venue?.shortName?.trim() || null,
-    attendance: numOrNull(sum.gameInfo?.attendance),
+    attendance: espnNum(sum.gameInfo?.attendance),
     goals,
     bookings,
     substitutions,
@@ -523,18 +532,18 @@ export function createEspnEnricher(fetchImpl: typeof fetch = fetch, now: () => n
         const comp = ev.competitions?.[0];
         const home = comp?.competitors?.find((c) => c.homeAway === "home");
         const away = comp?.competitors?.find((c) => c.homeAway === "away");
-        const idNum = numOrNull(ev.id);
+        const idNum = espnNum(ev.id);
         if (!idNum || !home?.team || !away?.team || !ev.date) continue;
 
         const { status, minute } = normalizeEspnStatus(ev);
-        const hScore = status === "SCHEDULED" ? null : numOrNull(home.score);
-        const aScore = status === "SCHEDULED" ? null : numOrNull(away.score);
+        const hScore = status === "SCHEDULED" ? null : espnNum(home.score);
+        const aScore = status === "SCHEDULED" ? null : espnNum(away.score);
 
         const makeTeam = (t: NonNullable<EspnCompetitor["team"]>) => {
           const name = t.displayName?.trim() || t.name?.trim() || "Club";
           const shortName = t.shortDisplayName?.trim() || name;
           return {
-            id: numOrNull(t.id),
+            id: espnNum(t.id),
             name,
             shortName,
             initials: (t.abbreviation?.trim() || shortName.slice(0, 3)).toUpperCase(),

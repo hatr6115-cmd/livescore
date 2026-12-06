@@ -114,11 +114,15 @@ test("enriches match detail with ESPN starters, bench, substitutions, injuries, 
   assert.equal(extras.venue, "Hill Dickinson Stadium");
   assert.equal(extras.homeLineup?.formation, "4-2-3-1");
   assert.equal(extras.homeLineup?.lineup[0].name, "Jordan Pickford");
+  assert.equal(extras.homeLineup?.lineup[0].shirtNumber, 1);
+  assert.equal(extras.homeLineup?.lineup[0].formationPlace, 1);
   assert.equal(extras.homeLineup?.bench[0].subbedInMinute, "86'");
   assert.equal(extras.substitutions[0].playerIn, "Kevin");
   assert.equal(extras.substitutions[0].playerOut, "Ryan Sessegnon");
   assert.equal(extras.injuries[0].player, "Ryan Sessegnon");
   assert.equal(extras.homeLastFive.length, 1);
+  assert.equal(extras.homeLastFive[0].score.fullTime.home, 0);
+  assert.equal(extras.homeLastFive[0].score.fullTime.away, 1);
   assert.equal(extras.homeLastFive[0].home.shortName, "Newcastle United");
   assert.equal(extras.homeLastFive[0].away.shortName, "Everton");
 });
