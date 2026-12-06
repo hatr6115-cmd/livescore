@@ -452,6 +452,24 @@ function normalizeMatch(raw) {
     }
   };
 }
+function normalizeLineupEntries(entries) {
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((p) => typeof p?.name === "string" && p.name.trim() !== "").map((p) => ({
+    id: numOrNull(p.id),
+    name: p.name.trim(),
+    position: typeof p.position === "string" && p.position.trim() !== "" ? p.position.trim() : null,
+    shirtNumber: numOrNull(p.shirtNumber)
+  }));
+}
+function normalizeTeamLineup(team) {
+  if (!team) return null;
+  const coach = team.coach?.name?.trim() || null;
+  const formation = typeof team.formation === "string" && team.formation.trim() !== "" ? team.formation.trim() : null;
+  const lineup = normalizeLineupEntries(team.lineup);
+  const bench = normalizeLineupEntries(team.bench);
+  if (!coach && !formation && lineup.length === 0 && bench.length === 0) return null;
+  return { coach, formation, lineup, bench };
+}
 function normalizeMatchDetail(raw, fallbackId) {
   const m = raw;
   const referees = Array.isArray(m?.referees) ? m.referees.filter((r) => typeof r?.name === "string" && r.name.trim() !== "").map((r) => r.name.trim()) : [];
@@ -469,13 +487,34 @@ function normalizeMatchDetail(raw, fallbackId) {
     team: b.team?.shortName?.trim() || b.team?.name?.trim() || null,
     player: b.player.name.trim()
   })) : [];
+  const substitutions = Array.isArray(m?.substitutions) ? m.substitutions.filter(
+    (s) => typeof s?.playerOut?.name === "string" && s.playerOut.name.trim() !== "" && typeof s?.playerIn?.name === "string" && s.playerIn.name.trim() !== ""
+  ).map((s) => ({
+    minute: numOrNull(s.minute),
+    team: s.team?.shortName?.trim() || s.team?.name?.trim() || null,
+    playerOut: s.playerOut.name.trim(),
+    playerIn: s.playerIn.name.trim()
+  })) : [];
+  const injuries = Array.isArray(m?.injuries) ? m.injuries.map((inj) => {
+    const playerName = typeof inj?.player === "string" ? inj.player.trim() : typeof inj?.player?.name === "string" ? inj.player.name.trim() : "";
+    if (!playerName) return null;
+    return {
+      player: playerName,
+      team: inj.team?.shortName?.trim() || inj.team?.name?.trim() || null,
+      reason: typeof inj.reason === "string" && inj.reason.trim() !== "" ? inj.reason.trim() : null
+    };
+  }).filter((x) => x !== null) : [];
   return {
     id: typeof m?.id === "number" ? m.id : fallbackId,
     attendance: numOrNull(m?.attendance),
     venue: typeof m?.venue === "string" && m.venue.trim() !== "" ? m.venue.trim() : null,
     referees,
     goals,
-    bookings
+    bookings,
+    substitutions,
+    homeLineup: normalizeTeamLineup(m?.homeTeam),
+    awayLineup: normalizeTeamLineup(m?.awayTeam),
+    injuries
   };
 }
 var H2H_CACHE_TTL_MS = 6e4;
@@ -676,7 +715,11 @@ function createFeed(deps = {}) {
     const res = await fetchImpl(`${MATCHES_ENDPOINT}/${matchId}`, {
       headers: {
         "X-Auth-Token": token ?? "",
-        Accept: "application/json"
+        Accept: "application/json",
+        "X-Unfold-Lineups": "true",
+        "X-Unfold-Subs": "true",
+        "X-Unfold-Goals": "true",
+        "X-Unfold-Bookings": "true"
       },
       signal: AbortSignal.timeout(8e3)
     });
@@ -1384,6 +1427,12 @@ function createTeams(deps = {}) {
         matches = rawMatches.matches.map(normalizeMatch).filter((m) => m !== null);
       }
     }
+    const squad = Array.isArray(rawTeam?.squad) ? rawTeam.squad.filter((p) => typeof p?.name === "string" && p.name.trim() !== "").map((p) => ({
+      id: numOrNull(p.id),
+      name: p.name.trim(),
+      position: typeof p.position === "string" && p.position.trim() !== "" ? p.position.trim() : null,
+      shirtNumber: numOrNull(p.shirtNumber)
+    })) : [];
     const name = rawTeam?.name?.trim() || rawTeam?.shortName?.trim() || "Unknown club";
     const club = {
       id: numOrNull(rawTeam?.id) ?? teamId,
@@ -1394,6 +1443,7 @@ function createTeams(deps = {}) {
       founded: numOrNull(rawTeam?.founded),
       clubColors: rawTeam?.clubColors?.trim() || null,
       coach: rawTeam?.coach?.name?.trim() || null,
+      squad,
       matches
     };
     const entry = { club, fetchedAt: now() };

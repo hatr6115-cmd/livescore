@@ -3,13 +3,17 @@ import { addDaysKey, dateKeyAtOffset } from "../shared/dates";
 import type {
   HeadToHeadPayload,
   HeadToHeadSummary,
+  LineupPlayer,
   MatchBooking,
   MatchDetail,
   MatchDetailPayload,
   MatchesPayload,
   MatchGoal,
+  MatchInjury,
   MatchItem,
   MatchStatus,
+  MatchSubstitution,
+  TeamLineup,
 } from "../shared/types";
 import { buildDemoMatches } from "./demo";
 import { normalizeTeam, numOrNull, type RawFootballDataTeam } from "./normalizers";
@@ -37,6 +41,20 @@ const VALID_STATUSES = new Set<MatchStatus>([
   "AWARDED",
 ]);
 
+interface RawLineupEntry {
+  id?: unknown;
+  name?: string | null;
+  position?: string | null;
+  shirtNumber?: unknown;
+}
+
+interface RawMatchTeamExtended extends RawFootballDataTeam {
+  formation?: string | null;
+  coach?: { name?: string | null } | null;
+  lineup?: RawLineupEntry[];
+  bench?: RawLineupEntry[];
+}
+
 interface RawMatch {
   id?: unknown;
   utcDate?: unknown;
@@ -48,8 +66,8 @@ interface RawMatch {
   venue?: string | null;
   attendance?: unknown;
   competition?: { code?: string };
-  homeTeam?: RawFootballDataTeam;
-  awayTeam?: RawFootballDataTeam;
+  homeTeam?: RawMatchTeamExtended;
+  awayTeam?: RawMatchTeamExtended;
   score?: {
     fullTime?: { home?: unknown; away?: unknown };
     halfTime?: { home?: unknown; away?: unknown } | null;
@@ -68,6 +86,17 @@ interface RawMatch {
     card?: string | null;
     team?: { name?: string | null; shortName?: string | null } | null;
     player?: { name?: string | null } | null;
+  }>;
+  substitutions?: Array<{
+    minute?: unknown;
+    team?: { name?: string | null; shortName?: string | null } | null;
+    playerOut?: { name?: string | null } | null;
+    playerIn?: { name?: string | null } | null;
+  }>;
+  injuries?: Array<{
+    player?: { name?: string | null } | string | null;
+    team?: { name?: string | null; shortName?: string | null } | null;
+    reason?: string | null;
   }>;
 }
 
@@ -117,6 +146,28 @@ export function normalizeMatch(raw: unknown): MatchItem | null {
   };
 }
 
+function normalizeLineupEntries(entries?: RawLineupEntry[]): LineupPlayer[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((p) => typeof p?.name === "string" && p.name.trim() !== "")
+    .map((p) => ({
+      id: numOrNull(p.id),
+      name: p.name!.trim(),
+      position: typeof p.position === "string" && p.position.trim() !== "" ? p.position.trim() : null,
+      shirtNumber: numOrNull(p.shirtNumber),
+    }));
+}
+
+function normalizeTeamLineup(team?: RawMatchTeamExtended | null): TeamLineup | null {
+  if (!team) return null;
+  const coach = team.coach?.name?.trim() || null;
+  const formation = typeof team.formation === "string" && team.formation.trim() !== "" ? team.formation.trim() : null;
+  const lineup = normalizeLineupEntries(team.lineup);
+  const bench = normalizeLineupEntries(team.bench);
+  if (!coach && !formation && lineup.length === 0 && bench.length === 0) return null;
+  return { coach, formation, lineup, bench };
+}
+
 function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
   const m = raw as RawMatch;
   const referees = Array.isArray(m?.referees)
@@ -149,6 +200,42 @@ function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
         }))
     : [];
 
+  const substitutions: MatchSubstitution[] = Array.isArray(m?.substitutions)
+    ? m.substitutions
+        .filter(
+          (s) =>
+            typeof s?.playerOut?.name === "string" &&
+            s.playerOut.name.trim() !== "" &&
+            typeof s?.playerIn?.name === "string" &&
+            s.playerIn.name.trim() !== "",
+        )
+        .map((s) => ({
+          minute: numOrNull(s.minute),
+          team: s.team?.shortName?.trim() || s.team?.name?.trim() || null,
+          playerOut: s.playerOut!.name!.trim(),
+          playerIn: s.playerIn!.name!.trim(),
+        }))
+    : [];
+
+  const injuries: MatchInjury[] = Array.isArray(m?.injuries)
+    ? m.injuries
+        .map((inj) => {
+          const playerName =
+            typeof inj?.player === "string"
+              ? inj.player.trim()
+              : typeof inj?.player?.name === "string"
+                ? inj.player.name.trim()
+                : "";
+          if (!playerName) return null;
+          return {
+            player: playerName,
+            team: inj.team?.shortName?.trim() || inj.team?.name?.trim() || null,
+            reason: typeof inj.reason === "string" && inj.reason.trim() !== "" ? inj.reason.trim() : null,
+          };
+        })
+        .filter((x): x is MatchInjury => x !== null)
+    : [];
+
   return {
     id: typeof m?.id === "number" ? m.id : fallbackId,
     attendance: numOrNull(m?.attendance),
@@ -156,6 +243,10 @@ function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
     referees,
     goals,
     bookings,
+    substitutions,
+    homeLineup: normalizeTeamLineup(m?.homeTeam),
+    awayLineup: normalizeTeamLineup(m?.awayTeam),
+    injuries,
   };
 }
 
@@ -440,6 +531,10 @@ export function createFeed(deps: FeedDependencies = {}) {
       headers: {
         "X-Auth-Token": token ?? "",
         Accept: "application/json",
+        "X-Unfold-Lineups": "true",
+        "X-Unfold-Subs": "true",
+        "X-Unfold-Goals": "true",
+        "X-Unfold-Bookings": "true",
       },
       signal: AbortSignal.timeout(8_000),
     });

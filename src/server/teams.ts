@@ -1,4 +1,4 @@
-import type { ClubDetail, ClubDetailPayload, MatchItem } from "../shared/types";
+import type { ClubDetail, ClubDetailPayload, LineupPlayer, MatchItem } from "../shared/types";
 import { normalizeMatch } from "./feed";
 import { numOrNull } from "./normalizers";
 
@@ -14,6 +14,12 @@ interface RawTeamResponse {
   founded?: unknown;
   clubColors?: string | null;
   coach?: { name?: string | null } | null;
+  squad?: Array<{
+    id?: unknown;
+    name?: string | null;
+    position?: string | null;
+    shirtNumber?: unknown;
+  }>;
 }
 
 interface RawTeamMatchesResponse {
@@ -71,6 +77,17 @@ export function createTeams(deps: TeamsDependencies = {}) {
       }
     }
 
+    const squad: LineupPlayer[] = Array.isArray(rawTeam?.squad)
+      ? rawTeam.squad
+          .filter((p) => typeof p?.name === "string" && p.name.trim() !== "")
+          .map((p) => ({
+            id: numOrNull(p.id),
+            name: p.name!.trim(),
+            position: typeof p.position === "string" && p.position.trim() !== "" ? p.position.trim() : null,
+            shirtNumber: numOrNull(p.shirtNumber),
+          }))
+      : [];
+
     const name = rawTeam?.name?.trim() || rawTeam?.shortName?.trim() || "Unknown club";
     const club: ClubDetail = {
       id: numOrNull(rawTeam?.id) ?? teamId,
@@ -84,6 +101,7 @@ export function createTeams(deps: TeamsDependencies = {}) {
       founded: numOrNull(rawTeam?.founded),
       clubColors: rawTeam?.clubColors?.trim() || null,
       coach: rawTeam?.coach?.name?.trim() || null,
+      squad,
       matches,
     };
 

@@ -64,6 +64,33 @@ export interface MatchBooking {
   player: string;
 }
 
+export interface LineupPlayer {
+  id?: number | null;
+  name: string;
+  position: string | null;
+  shirtNumber: number | null;
+}
+
+export interface TeamLineup {
+  coach: string | null;
+  formation: string | null;
+  lineup: LineupPlayer[];
+  bench: LineupPlayer[];
+}
+
+export interface MatchSubstitution {
+  minute: number | null;
+  team: string | null;
+  playerOut: string;
+  playerIn: string;
+}
+
+export interface MatchInjury {
+  player: string;
+  team: string | null;
+  reason: string | null;
+}
+
 export interface MatchDetail {
   id: number;
   attendance: number | null;
@@ -71,6 +98,10 @@ export interface MatchDetail {
   referees: string[];
   goals: MatchGoal[];
   bookings: MatchBooking[];
+  substitutions: MatchSubstitution[];
+  homeLineup: TeamLineup | null;
+  awayLineup: TeamLineup | null;
+  injuries: MatchInjury[];
 }
 
 export interface MatchesPayload {
@@ -163,6 +194,7 @@ export interface ClubDetail {
   founded: number | null;
   clubColors: string | null;
   coach: string | null;
+  squad?: LineupPlayer[];
   matches: MatchItem[];
 }
 

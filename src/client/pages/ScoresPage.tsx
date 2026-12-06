@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   COMPETITIONS,
   COMPETITION_BY_CODE,
@@ -8,27 +8,26 @@ import {
 import { addDaysKey } from "../../shared/dates";
 import {
   type CompetitionCode,
-  type HeadToHeadPayload,
   isFinished,
   isLive,
   isUpcoming,
-  type MatchDetailPayload,
   type MatchesPayload,
   type MatchItem,
   type StatusFilter,
   type StreamMatch,
   type TeamInfo,
 } from "../../shared/types";
-import { fetchMatchDetail, fetchMatchHeadToHead, fetchStreams } from "../api";
+import { fetchStreams } from "../api";
 import { useGoalAlerts } from "../alerts";
 import { useFeed } from "../App";
 import { ClubModal } from "../ClubModal";
-import { Crest, MatchRow, Modal, SkeletonList, useDocumentTitle } from "../components";
+import { Crest, MatchRow, SkeletonList, useDocumentTitle } from "../components";
 import {
   matchInvolvesFollowedClub,
   useFollowedClubs,
   usePinnedMatches,
 } from "../favorites";
+import { MatchDetailModal } from "../MatchDetailModal";
 import { findMatchingStream, mergeWithLiveFeed } from "../streamMatch";
 import { StreamPlayerModal } from "../StreamPlayer";
 import {
@@ -38,10 +37,8 @@ import {
   hasScore,
   localDateKey,
   scoreText,
-  stageLabel,
   statusLabel,
   statusText,
-  timeZoneName,
 } from "../format";
 
 const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
@@ -229,302 +226,6 @@ function FeaturedMatch({
         {statusLabel(match)} · {formatDateTime(match.utcDate)}
       </span>
     </button>
-  );
-}
-
-function sourceLabel(state: MatchesPayload["state"], fetchedAt: string | null): string {
-  if (state === "demo") return "Demo data (sample fixtures)";
-  const updated = fetchedAt ? ` · updated ${formatDateTime(fetchedAt)}` : "";
-  return state === "cached" ? `Football-Data.org · cached${updated}` : `Football-Data.org · live${updated}`;
-}
-
-function MatchDetailModal({
-  match,
-  payload,
-  pinned,
-  onTogglePin,
-  isClubFollowed,
-  onToggleFollowClub,
-  onSelectClub,
-  matchingStream,
-  onWatchStream,
-  onClose,
-}: {
-  match: MatchItem;
-  payload: MatchesPayload;
-  pinned: boolean;
-  onTogglePin: (matchId: number) => void;
-  isClubFollowed: (team: TeamInfo) => boolean;
-  onToggleFollowClub: (team: TeamInfo) => void;
-  onSelectClub: (team: TeamInfo) => void;
-  matchingStream: StreamMatch | null;
-  onWatchStream: (stream: StreamMatch) => void;
-  onClose: () => void;
-}) {
-  const comp = COMPETITION_BY_CODE[match.competition];
-  const scored = hasScore(match);
-  const live = isLive(match.status);
-  const halfTime = match.score.halfTime;
-
-  const [extra, setExtra] = useState<MatchDetailPayload | null>(null);
-  const [h2hPayload, setH2hPayload] = useState<HeadToHeadPayload | null>(null);
-  const [loadingExtra, setLoadingExtra] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
-
-  const handleCopyMatchLink = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2_000);
-    } catch {
-      // Ignore clipboard permission errors
-    }
-  };
-
-  useEffect(() => {
-    if (payload.state === "demo") {
-      setExtra(null);
-      setH2hPayload(null);
-      return;
-    }
-    const controller = new AbortController();
-    setLoadingExtra(true);
-    Promise.all([
-      fetchMatchDetail(match.id, controller.signal),
-      fetchMatchHeadToHead(match.id, controller.signal),
-    ])
-      .then(([detailRes, h2hRes]) => {
-        if (!controller.signal.aborted) {
-          setExtra(detailRes);
-          setH2hPayload(h2hRes);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingExtra(false);
-      });
-
-    return () => controller.abort();
-  }, [match.id, payload.state]);
-
-  const detail = extra?.detail ?? null;
-  const h2h = h2hPayload?.h2h ?? null;
-  const venue = detail?.venue ?? match.venue;
-
-  return (
-    <Modal title={comp ? `${comp.name} · ${comp.area}` : "Match"} onClose={onClose}>
-      <div className="detail">
-        <div className="detail__top">
-          <p className="detail__tags">
-            {payload.state === "demo" && <span className="tag tag--amber">Sample match</span>}
-            <span className={`tag${live ? " tag--live" : ""}`}>{statusLabel(match)}</span>
-            {match.matchday !== null && <span className="tag">Matchday {match.matchday}</span>}
-            {match.group && <span className="tag">{match.group}</span>}
-          </p>
-          <button
-            type="button"
-            className={`btn btn--ghost btn--sm${pinned ? " is-pinned-btn" : ""}`}
-            aria-pressed={pinned}
-            onClick={() => onTogglePin(match.id)}
-          >
-            {pinned ? "★ Pinned" : "☆ Pin"}
-          </button>
-        </div>
-
-        <div className="detail__teams">
-          <div className="detail__team">
-            <button
-              type="button"
-              className="detail__team-btn"
-              onClick={() => onSelectClub(match.home)}
-              title={`View ${match.home.shortName} details`}
-            >
-              <Crest team={match.home} />
-              <span>{match.home.name}</span>
-            </button>
-            <button
-              type="button"
-              className={`follow-pill${isClubFollowed(match.home) ? " is-following" : ""}`}
-              aria-pressed={isClubFollowed(match.home)}
-              onClick={() => onToggleFollowClub(match.home)}
-            >
-              {isClubFollowed(match.home) ? "♥ Following" : "♡ Follow"}
-            </button>
-          </div>
-          <div className="detail__score">{scoreText(match)}</div>
-          <div className="detail__team">
-            <button
-              type="button"
-              className="detail__team-btn"
-              onClick={() => onSelectClub(match.away)}
-              title={`View ${match.away.shortName} details`}
-            >
-              <Crest team={match.away} />
-              <span>{match.away.name}</span>
-            </button>
-            <button
-              type="button"
-              className={`follow-pill${isClubFollowed(match.away) ? " is-following" : ""}`}
-              aria-pressed={isClubFollowed(match.away)}
-              onClick={() => onToggleFollowClub(match.away)}
-            >
-              {isClubFollowed(match.away) ? "♥ Following" : "♡ Follow"}
-            </button>
-          </div>
-        </div>
-
-        {detail && detail.goals.length > 0 && (
-          <div className="detail__section">
-            <h3>Goals</h3>
-            <ul className="timeline">
-              {detail.goals.map((goal, idx) => (
-                <li key={`${goal.minute}-${goal.scorer}-${idx}`}>
-                  <span className="timeline__min">
-                    {goal.minute !== null
-                      ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
-                      : "•"}
-                  </span>
-                  <span>
-                    <strong>{goal.scorer}</strong>
-                    {goal.type === "PENALTY" && " (pen)"}
-                    {goal.type === "OWN" && " (OG)"}
-                    {goal.assist ? ` · ast. ${goal.assist}` : ""}
-                  </span>
-                  {goal.team && <span className="muted timeline__team">{goal.team}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {detail && detail.bookings.length > 0 && (
-          <div className="detail__section">
-            <h3>Cards</h3>
-            <ul className="timeline">
-              {detail.bookings.map((card, idx) => (
-                <li key={`${card.minute}-${card.player}-${idx}`}>
-                  <span className="timeline__min">
-                    {card.minute !== null ? `${card.minute}'` : "•"}
-                  </span>
-                  <span>
-                    <span className={`card-dot card-dot--${card.card.toLowerCase()}`} aria-hidden="true" />
-                    {card.player}
-                  </span>
-                  {card.team && <span className="muted timeline__team">{card.team}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {h2h && h2h.numberOfMatches > 0 && (
-          <div className="detail__section">
-            <h3>Head-to-Head ({h2h.numberOfMatches} meetings)</h3>
-            <div className="h2h-stats">
-              <span>
-                <strong>{h2h.homeWins}</strong> {match.home.shortName}
-              </span>
-              <span className="muted">
-                <strong>{h2h.draws}</strong> Draws
-              </span>
-              <span>
-                <strong>{h2h.awayWins}</strong> {match.away.shortName}
-              </span>
-            </div>
-            {h2h.recentMatches.length > 0 && (
-              <ul className="club-fixtures">
-                {h2h.recentMatches.map((m) => (
-                  <li key={m.id}>
-                    <span className="muted">{formatDateTime(m.utcDate).split(",")[0]}</span>
-                    <span>
-                      {m.home.shortName} vs {m.away.shortName}
-                    </span>
-                    <span className="club-fixtures__score">{scoreText(m)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        <dl className="detail__facts">
-          <div>
-            <dt>Kick-off</dt>
-            <dd>
-              {formatDateTime(match.utcDate)}{" "}
-              <span className="muted">({timeZoneName()})</span>
-            </dd>
-          </div>
-          {venue && (
-            <div>
-              <dt>Venue</dt>
-              <dd>{venue}</dd>
-            </div>
-          )}
-          {detail?.attendance !== null && detail?.attendance !== undefined && (
-            <div>
-              <dt>Attendance</dt>
-              <dd>{detail.attendance.toLocaleString()}</dd>
-            </div>
-          )}
-          {detail && detail.referees.length > 0 && (
-            <div>
-              <dt>Officials</dt>
-              <dd>{detail.referees.join(", ")}</dd>
-            </div>
-          )}
-          {match.stage && (
-            <div>
-              <dt>Stage</dt>
-              <dd>{stageLabel(match.stage)}</dd>
-            </div>
-          )}
-          {scored && halfTime && (
-            <div>
-              <dt>Half-time</dt>
-              <dd>
-                {halfTime.home} – {halfTime.away}
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Source</dt>
-            <dd>
-              {sourceLabel(payload.state, payload.fetchedAt)}
-              {loadingExtra ? " · loading events…" : ""}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="detail__actions">
-          {matchingStream && (
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => onWatchStream(matchingStream)}
-            >
-              ▶ Watch stream ({matchingStream.servers.length} servers)
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
-            onClick={handleCopyMatchLink}
-          >
-            {copiedLink ? "✓ Link copied" : "Share link"}
-          </button>
-          <Link className="btn btn--ghost btn--sm" to={`/table?competition=${match.competition}`} onClick={onClose}>
-            View {comp?.shortName ?? match.competition} table
-          </Link>
-        </div>
-
-        {payload.state === "demo" && (
-          <p className="detail__note">
-            This is sample data generated for the demo. It is not a real fixture or result.
-          </p>
-        )}
-      </div>
-    </Modal>
   );
 }
 
