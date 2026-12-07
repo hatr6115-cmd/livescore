@@ -388,6 +388,11 @@ body {
   padding: 11px 12px;
 }
 
+.standings th:nth-child(2),
+.standings td:nth-child(2) {
+  padding-right: 26px;
+}
+
 .standings thead th {
   position: sticky;
   top: 0;
@@ -564,6 +569,11 @@ body {
   .standings th,
   .standings td {
     padding: 10px 6px;
+  }
+
+  .standings th:nth-child(2),
+  .standings td:nth-child(2) {
+    padding-right: 16px;
   }
 
   .match {
