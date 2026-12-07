@@ -445,7 +445,7 @@ export function ScoresPage() {
       .sort((a, b) => Date.parse(b.utcDate) - Date.parse(a.utcDate))
       .slice(0, 2);
     const merged = new Map<number, MatchItem>();
-    for (const m of [...live, ...next, ...last]) merged.set(m.id, m);
+    for (const m of [...live, ...next]) merged.set(m.id, m);
     return Array.from(merged.values());
   }, [payload?.matches, followedClubs, myTeamsMatches.length, myTeamsOnly, statusFilter, query, pinnedOnly, competition]);
 
@@ -596,52 +596,6 @@ export function ScoresPage() {
                     </button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className={`chip chip--pin${pinnedOnly ? " is-active" : ""}`}
-                  aria-pressed={pinnedOnly}
-                  onClick={() => setPinnedOnly((v) => !v)}
-                >
-                  ★ Pinned ({pinnedCountOnDay}
-                  {pinnedIds.length > pinnedCountOnDay ? `/${pinnedIds.length}` : ""})
-                </button>
-                <button
-                  type="button"
-                  className={`chip chip--teams${myTeamsOnly ? " is-active" : ""}`}
-                  aria-pressed={myTeamsOnly}
-                  onClick={() => setMyTeamsOnly((v) => !v)}
-                >
-                  ★ Favorites ({followedClubs.length > 0 ? myTeamsCountOnDay : "0"})
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => setFavoritePickerOpen(true)}
-                >
-                  ♥ Pick Team
-                </button>
-                <button
-                  type="button"
-                  className={`chip${alertsEnabled ? " is-active" : ""}`}
-                  aria-pressed={alertsEnabled}
-                  title={
-                    pinnedIds.length > 0 || followedClubs.length > 0
-                      ? "Notify on goals in your pinned matches & followed clubs"
-                      : "Notify on goals in live matches"
-                  }
-                  onClick={toggleAlerts}
-                >
-                  {alertsEnabled ? "🔔 Alerts on" : "🔕 Alerts"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => reload(true)}
-                  disabled={loading}
-                >
-                  {loading ? "Syncing…" : "Refresh"}
-                </button>
-              </div>
 
               <div className="chips" role="group" aria-label="Filter by competition">
                 <button
@@ -743,33 +697,10 @@ export function ScoresPage() {
                       </header>
                       {favoriteClubSchedules.length > 0 && (
                         <div className="fav-club-cards">
-                          {favoriteClubSchedules.map(({ clubName, lastPlayed, nextMatch }) => (
+                          {favoriteClubSchedules.map(({ clubName, nextMatch }) => (
                             <div key={clubName} className="fav-club-schedule">
                               <strong className="fav-club-schedule__name">★ {clubName}</strong>
                               <div className="fav-club-schedule__rows">
-                                {lastPlayed ? (
-                                  <button
-                                    type="button"
-                                    className="fav-mini-btn"
-                                    onClick={() => openMatch(lastPlayed)}
-                                  >
-                                    <span className="fav-mini-label">Last Played</span>
-                                    <span className="fav-mini-match">
-                                      {lastPlayed.home.shortName}{" "}
-                                      <strong>{lastPlayed.score.fullTime.home ?? "—"}</strong> –{" "}
-                                      <strong>{lastPlayed.score.fullTime.away ?? "—"}</strong>{" "}
-                                      {lastPlayed.away.shortName}
-                                    </span>
-                                    <span className="muted fav-mini-date">
-                                      {formatDateTime(lastPlayed.utcDate)}
-                                    </span>
-                                  </button>
-                                ) : (
-                                  <div className="fav-mini-btn fav-mini-btn--empty">
-                                    <span className="fav-mini-label">Last Played</span>
-                                    <span className="muted">No recent result loaded</span>
-                                  </div>
-                                )}
                                 {nextMatch ? (
                                   <button
                                     type="button"

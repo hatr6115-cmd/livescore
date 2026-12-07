@@ -97,7 +97,7 @@ export function Header() {
           </NavLink>
         </nav>
         <div className="site-header__right">
-          {!installed && (installPrompt || isIos) && (
+          {!installed && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={handleInstall}>
               Install App
             </button>
@@ -113,20 +113,21 @@ export function Header() {
             {isIos ? (
               <ol className="install-steps">
                 <li>
-                  Tap the <strong>Share</strong> icon (square with arrow ↑) in Safari&apos;s toolbar.
+                  In <strong>Safari, Chrome, or Edge</strong> on your iPhone/iPad, tap the{" "}
+                  <strong>Share</strong> icon (square with arrow ↑) in the browser toolbar.
                 </li>
                 <li>
                   Scroll down and tap <strong>Add to Home Screen</strong>.
                 </li>
                 <li>
-                  Tap <strong>Add</strong> in the top corner to install Eddysports on your iPhone or iPad.
+                  Tap <strong>Add</strong> in the top corner to install Eddysports on your Home Screen.
                 </li>
               </ol>
             ) : (
               <ol className="install-steps">
-                <li>Open your browser menu (⋮ in Chrome or Edge).</li>
+                <li>Open your browser menu (<strong>⋮</strong> in Chrome, Edge, or Samsung Internet).</li>
                 <li>
-                  Select <strong>Install Eddysports</strong> or <strong>Add to Home screen</strong>.
+                  Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
                 </li>
               </ol>
             )}
