@@ -64,7 +64,8 @@ export function Header() {
   };
 
   return (
-    <header className="site-header">
+    <>
+      <header className="site-header">
       <div className="site-header__inner">
         <Link to="/" className="logo" aria-label="Eddysports — scores">
           <span className="logo__mark" aria-hidden="true">
@@ -104,6 +105,8 @@ export function Header() {
         </div>
       </div>
 
+      </header>
+
       {showInstallHelp && (
         <Modal title="Install Eddysports App" onClose={() => setShowInstallHelp(false)}>
           <div className="detail">
@@ -135,7 +138,7 @@ export function Header() {
           </div>
         </Modal>
       )}
-    </header>
+    </>
   );
 }
 

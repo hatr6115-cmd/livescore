@@ -977,6 +977,11 @@ body {
    ===================================================================== */
 
 @media (max-width: 840px) {
+  .site-header {
+    background: rgba(11, 15, 25, 0.94);
+    border-bottom-color: rgba(255, 255, 255, 0.14);
+  }
+
   .site-header__inner {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 8px;
