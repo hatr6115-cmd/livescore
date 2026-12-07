@@ -596,6 +596,7 @@ export function ScoresPage() {
                     </button>
                   )}
                 </div>
+              </div>
 
               <div className="chips" role="group" aria-label="Filter by competition">
                 <button
