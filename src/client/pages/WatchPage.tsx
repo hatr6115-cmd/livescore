@@ -423,26 +423,44 @@ export function WatchPage() {
           </div>
 
           {streamsPayload?.state === "unavailable" || streamsPayload?.state === "unconfigured" ? (
-            <div className="notice notice--error" role="alert">
-              <div>
-                <strong>Watch is unavailable right now.</strong>
-                <p>Streams will come back shortly. Try again in a moment.</p>
+            <div className="empty">
+              <h3>No live matches right now</h3>
+              <p>
+                Live match streams will appear here automatically as soon as games kick off. Check
+                Highlights in the meantime.
+              </p>
+              <div className="empty__actions">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setTab("highlights")}
+                >
+                  Watch Highlights
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => reloadStreams(true)}
+                  disabled={streamsLoading}
+                >
+                  {streamsLoading ? "Checking…" : "Refresh"}
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => reloadStreams(true)}
-                disabled={streamsLoading}
-              >
-                Try again
-              </button>
             </div>
           ) : streamsLoading && streamMatches.length === 0 ? (
             <SkeletonList rows={6} />
           ) : visibleStreams.length === 0 ? (
             <div className="empty">
-              <h3>No matching streams</h3>
-              <p>Try clearing the league filter or search box.</p>
+              <h3>
+                {liveOnly || streamMatches.length === 0
+                  ? "No live matches right now"
+                  : "No matching streams"}
+              </h3>
+              <p>
+                {liveOnly || streamMatches.length === 0
+                  ? "Live match streams will appear here automatically when games are in play."
+                  : "Try clearing the league filter or search box."}
+              </p>
               {(streamLeague !== "ALL" || streamQuery !== "" || liveOnly) && (
                 <button
                   type="button"
@@ -453,7 +471,7 @@ export function WatchPage() {
                     setLiveOnly(false);
                   }}
                 >
-                  Reset filters
+                  {liveOnly ? "Show all scheduled" : "Reset filters"}
                 </button>
               )}
             </div>
