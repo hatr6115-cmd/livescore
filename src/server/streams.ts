@@ -14,6 +14,8 @@ const STREAMS_BASE = `https://${RAPIDAPI_HOST}`;
 export const STREAMS_CACHE_TTL_MS = 20 * 60_000;
 export const STREAMS_FORCE_MIN_AGE_MS = 2 * 60_000;
 const RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
+const LIVE_KICKOFF_GRACE_MS = 5 * 60_000;
+const MAX_MATCH_DURATION_MS = 150 * 60_000;
 
 interface RawServer {
   name?: unknown;
@@ -82,7 +84,7 @@ export function normalizeStreamServer(raw: unknown, idx: number): StreamServer |
   };
 }
 
-export function normalizeStreamMatch(raw: unknown, idx: number): StreamMatch | null {
+export function normalizeStreamMatch(raw: unknown, idx: number, nowMs = Date.now()): StreamMatch | null {
   const m = raw as RawMatch;
   const homeName = typeof m?.home_team_name === "string" ? m.home_team_name.trim() : "";
   const awayName = typeof m?.away_team_name === "string" ? m.away_team_name.trim() : "";
@@ -94,11 +96,16 @@ export function normalizeStreamMatch(raw: unknown, idx: number): StreamMatch | n
       ? new Date(epochSec * 1000).toISOString()
       : new Date().toISOString();
 
-  const rawStatus = typeof m.match_status === "string" ? m.match_status.toLowerCase() : "vs";
+  const rawStatus = typeof m.match_status === "string" ? m.match_status.toLowerCase().trim() : "vs";
+  const kickoffMs = Number.isFinite(epochSec) ? epochSec * 1_000 : Number.POSITIVE_INFINITY;
+  const isFuture = kickoffMs > nowMs + LIVE_KICKOFF_GRACE_MS;
+  const isPlausiblyLive =
+    kickoffMs <= nowMs + LIVE_KICKOFF_GRACE_MS &&
+    kickoffMs + MAX_MATCH_DURATION_MS >= nowMs;
   const status: StreamMatch["status"] =
-    rawStatus === "live"
+    (rawStatus === "live" || rawStatus === "in_play" || rawStatus === "in play") && isPlausiblyLive
       ? "live"
-      : rawStatus === "finished" || rawStatus === "ft"
+      : (rawStatus === "finished" || rawStatus === "ft") && !isFuture
         ? "finished"
         : "upcoming";
 
@@ -240,7 +247,7 @@ export function createStreams(deps: StreamsDependencies = {}) {
     }
 
     const matches = matchesBody.matches
-      .map((m, i) => normalizeStreamMatch(m, i))
+      .map((m, i) => normalizeStreamMatch(m, i, now()))
       .filter((m): m is StreamMatch => m !== null)
       .sort((a, b) => {
         if (a.status === "live" && b.status !== "live") return -1;

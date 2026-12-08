@@ -46,6 +46,7 @@ test("normalizes RapidAPI match and prioritizes direct HLS servers", () => {
       ],
     },
     0,
+    Date.UTC(2026, 11, 5, 17, 0),
   );
 
   assert.ok(match);
@@ -64,7 +65,7 @@ test("uses single RapidAPI call, derives leagues, caches with CDN headers, and b
 
   let calls = 0;
   let should429 = false;
-  let clock = Date.UTC(2026, 11, 3, 15, 0, 0);
+  let clock = Date.UTC(2026, 11, 5, 17, 0, 0);
 
   const live = createStreams({
     apiKey: "test-key",
