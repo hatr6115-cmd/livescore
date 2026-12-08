@@ -4,6 +4,7 @@ import type { StreamMatch } from "../shared/types";
 import { Modal } from "./components";
 import { formatDateTime } from "./format";
 import { MatchChat } from "./MatchChat";
+import { useViewerCount } from "./viewerPresence";
 import {
   attachPlayback,
   detachPlayback,
@@ -29,6 +30,7 @@ export function StreamPlayerModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const hasServers = match.servers.length > 0;
   const current = playback.matchId === match.id;
+  const viewerCount = useViewerCount(current ? match.id : null, hasServers);
 
   const pipSupported =
     typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
@@ -144,13 +146,21 @@ export function StreamPlayerModal({
         <div className="stream-modal">
           <div className="stream-modal__meta">
             <span className="muted">{match.leagueName}</span>
-            {match.status === "live" ? (
-              <span className="tag tag--live">
-                {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
-              </span>
-            ) : (
-              <span className="tag">{formatDateTime(match.matchTime)}</span>
-            )}
+            <span className="stream-modal__meta-right">
+              {match.status === "live" ? (
+                <span className="tag tag--live">
+                  {match.liveMinute ? `Live · ${match.liveMinute}'` : "Live"}
+                </span>
+              ) : (
+                <span className="tag">{formatDateTime(match.matchTime)}</span>
+              )}
+              {hasServers && (
+                <span className="viewer-count" aria-live="polite" title="People currently watching this match">
+                  <span aria-hidden="true">●</span>{" "}
+                  {viewerCount === null ? "—" : viewerCount} watching
+                </span>
+              )}
+            </span>
           </div>
 
           {hasServers ? (

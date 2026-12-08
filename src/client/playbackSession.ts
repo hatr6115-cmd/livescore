@@ -150,7 +150,14 @@ export function detachPlayback(slot: HTMLElement): void {
   trackFrame = 0;
   if (host) {
     host.classList.remove("is-attached");
-    host.removeAttribute("style");
+    // Park the persistent video instead of removing its geometry. This avoids a
+    // browser re-layout race that can make an active Picture-in-Picture session
+    // lose its media element while the modal is being unmounted.
+    host.style.left = "0";
+    host.style.top = "0";
+    host.style.width = "1px";
+    host.style.height = "1px";
+    host.style.visibility = "hidden";
   }
   setState({ attached: false });
 }
@@ -364,10 +371,18 @@ export function unmutePlayback(): void {
 export function togglePlaybackPip(): void {
   const v = getVideo();
   if (typeof document === "undefined" || !document.pictureInPictureEnabled) return;
-  const request = document.pictureInPictureElement
-    ? document.exitPictureInPicture()
-    : v.requestPictureInPicture();
-  request.catch(() => {
-    // Rejected when metadata is not ready yet or the browser blocks it.
+  if (document.pictureInPictureElement) {
+    document.exitPictureInPicture().catch(() => {
+      // The browser may reject an exit request during tab transitions.
+    });
+    return;
+  }
+
+  // Mark the session as protected before awaiting the browser promise. If the
+  // user closes the modal immediately after clicking PiP, its cleanup must not
+  // stop the shared video before enterpictureinpicture is dispatched.
+  setState({ pip: true });
+  v.requestPictureInPicture().catch(() => {
+    setState({ pip: false });
   });
 }

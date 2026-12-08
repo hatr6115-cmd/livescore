@@ -1974,6 +1974,26 @@ code {
   font-size: 12.5px;
 }
 
+.stream-modal__meta-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.viewer-count {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-count > span {
+  color: #fb7185;
+  font-size: 9px;
+  vertical-align: 1px;
+}
+
 .stream-player {
   position: relative;
 }

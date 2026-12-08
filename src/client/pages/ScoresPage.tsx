@@ -291,7 +291,7 @@ export function ScoresPage() {
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
   const { followedClubs, isClubFollowed, toggleFollowClub } = useFollowedClubs();
-  const { alertsEnabled, toggleAlerts, isGoalFlash } = useGoalAlerts(
+  const { isGoalFlash } = useGoalAlerts(
     payload?.matches ?? [],
     pinnedIds,
     followedClubs,
@@ -440,10 +440,6 @@ export function ScoresPage() {
       .filter((m) => isUpcoming(m.status))
       .sort((a, b) => Date.parse(a.utcDate) - Date.parse(b.utcDate))
       .slice(0, 3);
-    const last = allFollowed
-      .filter((m) => isFinished(m.status))
-      .sort((a, b) => Date.parse(b.utcDate) - Date.parse(a.utcDate))
-      .slice(0, 2);
     const merged = new Map<number, MatchItem>();
     for (const m of [...live, ...next]) merged.set(m.id, m);
     return Array.from(merged.values());
@@ -528,16 +524,6 @@ export function ScoresPage() {
       FINISHED: searchAndPinFiltered.filter((m) => isFinished(m.status)).length,
     }),
     [searchAndPinFiltered],
-  );
-
-  const pinnedCountOnDay = useMemo(
-    () => compFiltered.filter((m) => isPinned(m.id)).length,
-    [compFiltered, isPinned],
-  );
-
-  const myTeamsCountOnDay = useMemo(
-    () => compFiltered.filter((m) => matchInvolvesFollowedClub(m, followedClubs)).length,
-    [compFiltered, followedClubs],
   );
 
   const isInitialLoading = !payload && loading;

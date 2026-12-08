@@ -8,6 +8,7 @@ import { createStandings } from "./standings";
 import { createStreams } from "./streams";
 import { createTeams } from "./teams";
 import { createVideosFeed } from "./videos";
+import { createViewers, sanitizeMatchRoom, sanitizeViewerId } from "./viewers";
 
 const feed = createFeed({ token: process.env.FOOTBALL_DATA_TOKEN });
 const standings = createStandings({ token: process.env.FOOTBALL_DATA_TOKEN });
@@ -16,6 +17,7 @@ const teams = createTeams({ token: process.env.FOOTBALL_DATA_TOKEN });
 const videos = createVideosFeed();
 const streams = createStreams({ apiKey: process.env.RAPIDAPI_KEY });
 const chat = createChat();
+const viewers = createViewers();
 
 function parseTzOffset(raw: string | undefined): number {
   const num = Number(raw);
@@ -100,6 +102,32 @@ const api = new Hono()
       return c.json({ error: "Invalid chat room" }, 400);
     }
     const payload = await chat.getMessages(room);
+    return c.json(payload, 200, { "Cache-Control": "no-store" });
+  })
+  .get("/viewers", async (c) => {
+    const match = sanitizeMatchRoom(c.req.query("match"));
+    if (!match) return c.json({ error: "Invalid match" }, 400);
+    const payload = await viewers.getCount(match);
+    return c.json(payload, 200, { "Cache-Control": "no-store" });
+  })
+  .post("/viewers", async (c) => {
+    let body: { match?: unknown; viewer?: unknown };
+    try {
+      body = (await c.req.json()) as { match?: unknown; viewer?: unknown };
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const match = sanitizeMatchRoom(body.match);
+    const viewer = sanitizeViewerId(body.viewer);
+    if (!match || !viewer) return c.json({ error: "Invalid viewer presence" }, 400);
+    const payload = await viewers.heartbeat(match, viewer);
+    return c.json(payload, 200, { "Cache-Control": "no-store" });
+  })
+  .delete("/viewers", async (c) => {
+    const match = sanitizeMatchRoom(c.req.query("match"));
+    const viewer = sanitizeViewerId(c.req.query("viewer"));
+    if (!match || !viewer) return c.json({ error: "Invalid viewer presence" }, 400);
+    const payload = await viewers.leave(match, viewer);
     return c.json(payload, 200, { "Cache-Control": "no-store" });
   })
   .post("/chat", async (c) => {
