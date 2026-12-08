@@ -12,6 +12,7 @@ import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { isLive, type MatchesPayload, type MatchItem } from "../shared/types";
 import { fetchLiveSnapshot, fetchMatches } from "./api";
 import { Footer, Header, LiveTicker } from "./components";
+import { InsightsPage } from "./pages/InsightsPage";
 import { LeaguesPage } from "./pages/LeaguesPage";
 import { ScoresPage } from "./pages/ScoresPage";
 import { TablePage } from "./pages/TablePage";
@@ -259,6 +260,7 @@ function Shell() {
           <Route path="/updates" element={<UpdatesPage />} />
           <Route path="/leagues" element={<LeaguesPage />} />
           <Route path="/table" element={<TablePage />} />
+          <Route path="/insights" element={<InsightsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>

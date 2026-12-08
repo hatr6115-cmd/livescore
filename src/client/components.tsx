@@ -95,6 +95,9 @@ export function Header() {
           <NavLink to="/leagues" className={navClass}>
             Leagues
           </NavLink>
+          <NavLink to="/insights" className={navClass}>
+            Insights
+          </NavLink>
         </nav>
         <div className="site-header__right">
           {!installed && (
