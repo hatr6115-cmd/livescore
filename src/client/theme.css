@@ -500,6 +500,21 @@ body {
   border-color: rgba(148, 163, 184, 0.18);
 }
 
+.empty--compact {
+  margin-top: 14px;
+  margin-bottom: 18px;
+  padding: 18px 20px;
+}
+
+.empty--compact h3 {
+  font-size: 15px;
+}
+
+.empty--compact p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 .site-footer {
   margin-top: 40px;
   border-top-color: rgba(148, 163, 184, 0.1);

@@ -228,9 +228,15 @@ export function ScoresPage() {
   const [favoritePickerOpen, setFavoritePickerOpen] = useState(false);
   const [clubMatchesByClub, setClubMatchesByClub] = useState<Record<string, MatchItem[]>>({});
   const [streams, setStreams] = useState<StreamMatch[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
     searchParams.get("stream"),
   );
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   const openMatch = (match: MatchItem | null) => {
     const id = match?.id ?? null;
@@ -277,8 +283,8 @@ export function ScoresPage() {
   }, []);
 
   const mergedStreams = useMemo(
-    () => streams.map((s) => mergeWithLiveFeed(s, payload?.matches ?? [])),
-    [streams, payload],
+    () => streams.map((s) => mergeWithLiveFeed(s, payload?.matches ?? [], nowMs)),
+    [streams, payload, nowMs],
   );
 
   const activeStream = useMemo(
@@ -287,7 +293,7 @@ export function ScoresPage() {
   );
 
   const streamForMatch = (m: MatchItem): StreamMatch | null =>
-    findMatchingStream(m, mergedStreams);
+    findMatchingStream(m, mergedStreams, nowMs);
 
   const { pinnedIds, isPinned, togglePin } = usePinnedMatches();
   const { followedClubs, isClubFollowed, toggleFollowClub } = useFollowedClubs();

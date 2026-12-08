@@ -282,7 +282,7 @@ export function createStreams(deps: StreamsDependencies = {}) {
 
     const currentMs = now();
     const maxAge = forceFresh ? STREAMS_FORCE_MIN_AGE_MS : STREAMS_CACHE_TTL_MS;
-    const cdnCacheControl = "public, s-maxage=900, stale-while-revalidate=1800";
+    const cdnCacheControl = "public, s-maxage=120, stale-while-revalidate=300";
 
     if (cache && currentMs - cache.fetchedAt < maxAge) {
       return {

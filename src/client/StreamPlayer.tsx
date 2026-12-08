@@ -17,6 +17,7 @@ import {
   unmutePlayback,
   usePlaybackState,
 } from "./playbackSession";
+import { isStreamWindowOpen } from "./streamMatch";
 
 export function StreamPlayerModal({
   match,
@@ -29,8 +30,9 @@ export function StreamPlayerModal({
   const slotRef = useRef<HTMLDivElement>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const hasServers = match.servers.length > 0;
+  const canStreamNow = hasServers && isStreamWindowOpen(match);
   const current = playback.matchId === match.id;
-  const viewerCount = useViewerCount(current ? match.id : null, hasServers);
+  const viewerCount = useViewerCount(current && canStreamNow ? match.id : null, canStreamNow);
 
   const pipSupported =
     typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
@@ -77,17 +79,20 @@ export function StreamPlayerModal({
   // Move the shared video over this modal's slot while it is open
   useLayoutEffect(() => {
     const slot = slotRef.current;
-    if (!slot) return;
+    if (!slot || !canStreamNow) return;
     attachPlayback(slot);
     return () => detachPlayback(slot);
-  }, [hasServers]);
+  }, [canStreamNow]);
 
-  // Start or reuse the session for this match. Keyed on the id so score refreshes
-  // do not restart the stream.
+  // Start or reuse the session for this match only inside the real kickoff window.
+  // Keyed on id + canStreamNow so score refreshes do not restart an active stream.
   useEffect(() => {
-    if (!hasServers) return;
+    if (!canStreamNow) {
+      stopPlayback();
+      return;
+    }
     startPlayback(match);
-  }, [match.id, hasServers]);
+  }, [match.id, canStreamNow]);
 
   // Closing the modal stops playback unless Picture-in-Picture keeps it going
   useEffect(
@@ -154,7 +159,7 @@ export function StreamPlayerModal({
               ) : (
                 <span className="tag">{formatDateTime(match.matchTime)}</span>
               )}
-              {hasServers && (
+              {canStreamNow && (
                 <span className="viewer-count" aria-live="polite" title="People currently watching this match">
                   <span aria-hidden="true">●</span>{" "}
                   {viewerCount === null ? "—" : viewerCount} watching
@@ -163,7 +168,7 @@ export function StreamPlayerModal({
             </span>
           </div>
 
-          {hasServers ? (
+          {canStreamNow ? (
             <>
               <div className="player stream-player" ref={slotRef} />
               {createPortal(overlays, getPlaybackHost())}
@@ -185,8 +190,12 @@ export function StreamPlayerModal({
             </>
           ) : (
             <div className="empty">
-              <h3>Stream links not live yet</h3>
-              <p>Links usually appear close to kickoff ({formatDateTime(match.matchTime)}).</p>
+              <h3>{match.status === "finished" ? "Match finished" : "Stream not live yet"}</h3>
+              <p>
+                {match.status === "finished"
+                  ? "This match has finished. Check Highlights for full-time recaps."
+                  : `This match hasn't kicked off yet. The live stream unlocks 15 minutes before kickoff (${formatDateTime(match.matchTime)}).`}
+              </p>
             </div>
           )}
         </div>

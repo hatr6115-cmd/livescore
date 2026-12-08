@@ -35,14 +35,16 @@ function cleanClubToken(name: string): string {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(fc|cf|afc|sc|ac|as|ss|ssc|us|cd|rc|rcd|sv|tsg|vfb|vfl|rb|de|la|el|real|united|city|club)\b/g, " ")
+    .replace(/\b(fc|cf|afc|sc|ac|as|ss|ssc|us|cd|rc|rcd|sv|tsg|vfb|vfl|rb|de|la|el|club|clube|kv|pae)\b/g, " ")
     .replace(/[^a-z0-9]/g, "")
-    .slice(0, 8);
+    .slice(0, 14);
 }
 
 function sameFixture(a: MatchItem, b: MatchItem): boolean {
   if (a.id === b.id) return true;
   if (a.competition !== b.competition) return false;
+  const timeDiff = Math.abs(Date.parse(a.utcDate) - Date.parse(b.utcDate));
+  if (Number.isFinite(timeDiff) && timeDiff > 18 * 3600_000) return false;
   const ah = cleanClubToken(a.home.shortName || a.home.name);
   const aa = cleanClubToken(a.away.shortName || a.away.name);
   const bh = cleanClubToken(b.home.shortName || b.home.name);

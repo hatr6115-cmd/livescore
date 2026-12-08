@@ -11,8 +11,8 @@ import {
 import { fetchStreams, fetchVideos } from "../api";
 import { useFeed } from "../App";
 import { Modal, SkeletonList, useDocumentTitle } from "../components";
-import { formatDateTime, formatPublished } from "../format";
-import { mergeWithLiveFeed } from "../streamMatch";
+import { formatPublished, formatTime } from "../format";
+import { dedupeStreamMatches, isStreamWindowOpen, mergeWithLiveFeed } from "../streamMatch";
 import { StreamPlayerModal } from "../StreamPlayer";
 
 type WatchTab = "streams" | "highlights";
@@ -76,13 +76,16 @@ function TeamBadge({ name, logo }: { name: string; logo: string | null }) {
 
 function StreamCard({
   match,
+  nowMs,
   onWatch,
 }: {
   match: StreamMatch;
+  nowMs: number;
   onWatch: (match: StreamMatch) => void;
 }) {
   const live = match.status === "live";
   const finished = match.status === "finished";
+  const watchable = isStreamWindowOpen(match, nowMs);
   const hasScore =
     (live || finished) && match.home.score !== null && match.away.score !== null;
 
@@ -105,8 +108,7 @@ function StreamCard({
           <span className="tag">FT</span>
         ) : (
           <span className="tag">
-            {formatDateTime(match.matchTime).split(",").slice(1).join(",").trim() ||
-              formatDateTime(match.matchTime)}
+            {formatTime(match.matchTime)}
           </span>
         )}
       </div>
@@ -126,10 +128,16 @@ function StreamCard({
 
       <div className="stream-card__foot">
         <span className="muted">
-          {match.servers.length > 0 ? "Stream ready" : "Links near kickoff"}
+          {watchable
+            ? live
+              ? "Streaming now"
+              : "Kickoff soon"
+            : finished
+              ? "Match ended"
+              : "Opens 15m before kickoff"}
         </span>
         <span className="stream-card__cta">
-          {match.servers.length > 0 ? "▶ Watch" : "Details"}
+          {watchable ? "▶ Watch" : "Schedule"}
         </span>
       </div>
     </button>
@@ -193,10 +201,16 @@ export function WatchPage() {
   const [streamQuery, setStreamQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [streamsTick, setStreamsTick] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [activeStreamId, setActiveStreamId] = useState<string | null>(() =>
     searchParams.get("stream"),
   );
   const forceStreamsRef = useRef(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   const openStream = useCallback(
     (streamId: string | null) => {
@@ -266,18 +280,17 @@ export function WatchPage() {
     return () => controller.abort();
   }, [videosTick]);
 
-  // Merge live Football-Data.org scores onto matching stream cards for instant score sync
+  // Merge live Football-Data.org / ESPN scores onto matching stream cards and remove duplicates
   const streamMatches = useMemo(() => {
     const raw = streamsPayload?.matches ?? [];
     const feedMatches = feedPayload?.matches ?? [];
-    return raw
-      .map((s) => mergeWithLiveFeed(s, feedMatches))
-      .sort((a, b) => {
-        if (a.status === "live" && b.status !== "live") return -1;
-        if (a.status !== "live" && b.status === "live") return 1;
-        return Date.parse(a.matchTime) - Date.parse(b.matchTime);
-      });
-  }, [streamsPayload, feedPayload]);
+    const merged = raw.map((s) => mergeWithLiveFeed(s, feedMatches, nowMs));
+    return dedupeStreamMatches(merged).sort((a, b) => {
+      if (a.status === "live" && b.status !== "live") return -1;
+      if (a.status !== "live" && b.status === "live") return 1;
+      return Date.parse(a.matchTime) - Date.parse(b.matchTime);
+    });
+  }, [streamsPayload, feedPayload, nowMs]);
 
   const activeStream = useMemo(
     () => (activeStreamId ? streamMatches.find((m) => m.id === activeStreamId) ?? null : null),
@@ -289,12 +302,10 @@ export function WatchPage() {
     [streamMatches],
   );
 
-  const streamLeagues = useMemo(() => {
-    if (streamsPayload?.leagues && streamsPayload.leagues.length > 0) {
-      return streamsPayload.leagues.map((l) => l.name);
-    }
-    return Array.from(new Set(streamMatches.map((m) => m.leagueName)));
-  }, [streamsPayload, streamMatches]);
+  const streamLeagues = useMemo(
+    () => Array.from(new Set(streamMatches.map((m) => m.leagueName))),
+    [streamMatches],
+  );
 
   const visibleStreams = useMemo(() => {
     const q = streamQuery.trim().toLowerCase();
@@ -309,6 +320,15 @@ export function WatchPage() {
       );
     });
   }, [streamMatches, liveOnly, streamLeague, streamQuery]);
+
+  const visibleLiveStreams = useMemo(
+    () => visibleStreams.filter((m) => m.status === "live"),
+    [visibleStreams],
+  );
+  const visibleUpcomingStreams = useMemo(
+    () => visibleStreams.filter((m) => m.status !== "live"),
+    [visibleStreams],
+  );
 
   const videoCompetitions = useMemo(
     () => Array.from(new Set(videos.map((v) => v.competition))),
@@ -337,9 +357,7 @@ export function WatchPage() {
           onClick={() => setTab("streams")}
         >
           Live streams
-          <span className="tab__count">
-            {liveStreamCount > 0 ? liveStreamCount : streamMatches.length}
-          </span>
+          <span className="tab__count">{liveStreamCount}</span>
         </button>
         <button
           type="button"
@@ -476,15 +494,49 @@ export function WatchPage() {
               )}
             </div>
           ) : (
-            <div className="stream-grid">
-              {visibleStreams.map((match) => (
-                <StreamCard
-                  key={match.id}
-                  match={match}
-                  onWatch={(m) => openStream(m.id)}
-                />
-              ))}
-            </div>
+            <>
+              {visibleLiveStreams.length === 0 && !liveOnly && (
+                <div className="empty empty--compact">
+                  <h3>No live matches right now</h3>
+                  <p>
+                    Today&rsquo;s upcoming fixtures are listed below. Streams unlock 15 minutes
+                    before each match kicks off.
+                  </p>
+                </div>
+              )}
+
+              {visibleLiveStreams.length > 0 && (
+                <>
+                  <h2 className="section-title">Live now</h2>
+                  <div className="stream-grid">
+                    {visibleLiveStreams.map((match) => (
+                      <StreamCard
+                        key={match.id}
+                        match={match}
+                        nowMs={nowMs}
+                        onWatch={(m) => openStream(m.id)}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {visibleUpcomingStreams.length > 0 && (
+                <>
+                  <h2 className="section-title">Upcoming today</h2>
+                  <div className="stream-grid">
+                    {visibleUpcomingStreams.map((match) => (
+                      <StreamCard
+                        key={match.id}
+                        match={match}
+                        nowMs={nowMs}
+                        onWatch={(m) => openStream(m.id)}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
           )}
         </>
       ) : (
