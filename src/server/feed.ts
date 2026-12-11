@@ -251,6 +251,77 @@ function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
   };
 }
 
+function goalTeamKey(team: string | null): string {
+  return (team ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(fc|cf|afc|sc|ac|club)\b/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sameGoalEvent(a: MatchGoal, b: MatchGoal): boolean {
+  if (a.minute === null || b.minute === null || a.minute !== b.minute) return false;
+  const teamA = goalTeamKey(a.team);
+  const teamB = goalTeamKey(b.team);
+  return (
+    !teamA ||
+    !teamB ||
+    teamA === teamB ||
+    teamA.includes(teamB) ||
+    teamB.includes(teamA) ||
+    a.scorer.trim().toLowerCase() === b.scorer.trim().toLowerCase()
+  );
+}
+
+function mergeGoalEvents(primary: MatchGoal[], fallback: MatchGoal[]): MatchGoal[] {
+  const merged = [...primary];
+  const matchedPrimary = new Set<number>();
+
+  for (const fallbackGoal of fallback) {
+    const duplicateIndex = merged.findIndex(
+      (goal, index) => !matchedPrimary.has(index) && sameGoalEvent(goal, fallbackGoal),
+    );
+    if (duplicateIndex < 0) {
+      merged.push(fallbackGoal);
+      continue;
+    }
+
+    matchedPrimary.add(duplicateIndex);
+    const goal = merged[duplicateIndex];
+    merged[duplicateIndex] = {
+      ...fallbackGoal,
+      ...goal,
+      minute: goal.minute ?? fallbackGoal.minute,
+      injuryTime: goal.injuryTime ?? fallbackGoal.injuryTime,
+      type: goal.type === "REGULAR" ? fallbackGoal.type : goal.type,
+      team: goal.team ?? fallbackGoal.team,
+      scorer: goal.scorer || fallbackGoal.scorer,
+      assist: goal.assist ?? fallbackGoal.assist,
+    };
+  }
+
+  return merged.sort((a, b) => (a.minute ?? Number.MAX_SAFE_INTEGER) - (b.minute ?? Number.MAX_SAFE_INTEGER));
+}
+
+function hasIncompleteGoalData(raw: RawMatch, normalized: MatchGoal[]): boolean {
+  const rawGoals = Array.isArray(raw.goals) ? raw.goals : [];
+  if (
+    rawGoals.some(
+      (goal) => typeof goal?.scorer?.name !== "string" || goal.scorer.name.trim() === "",
+    ) ||
+    normalized.length < rawGoals.length
+  ) {
+    return true;
+  }
+
+  const homeScore = numOrNull(raw.score?.fullTime?.home);
+  const awayScore = numOrNull(raw.score?.fullTime?.away);
+  return homeScore !== null && awayScore !== null && normalized.length < homeScore + awayScore;
+}
+
 export interface FeedDependencies {
   token?: string;
   now?: () => number;
@@ -619,10 +690,11 @@ export function createFeed(deps: FeedDependencies = {}) {
 
     const code = body?.competition?.code;
     const utcDate = typeof body?.utcDate === "string" ? body.utcDate : null;
+    const incompleteGoals = hasIncompleteGoalData(body, detail.goals);
     const needsEnrich =
       !detail.homeLineup?.lineup.length ||
       !detail.awayLineup?.lineup.length ||
-      detail.goals.length === 0;
+      incompleteGoals;
 
     if (needsEnrich && code && isCompetitionCode(code) && utcDate && body.homeTeam && body.awayTeam) {
       const homeName = body.homeTeam.shortName?.trim() || body.homeTeam.name?.trim() || "";
@@ -639,7 +711,7 @@ export function createFeed(deps: FeedDependencies = {}) {
             ...detail,
             venue: detail.venue ?? extras.venue,
             attendance: detail.attendance ?? extras.attendance,
-            goals: detail.goals.length > 0 ? detail.goals : extras.goals,
+            goals: mergeGoalEvents(detail.goals, extras.goals),
             bookings: detail.bookings.length > 0 ? detail.bookings : extras.bookings,
             substitutions:
               detail.substitutions.length > 0 ? detail.substitutions : extras.substitutions,

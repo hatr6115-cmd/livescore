@@ -176,7 +176,9 @@ export function MatchChat({
       return;
     }
     if (containsChatLink(clean)) {
-      setChatNotice("Links aren't allowed in match chat. Remove the URL and try again.");
+      setDraft("");
+      setShowEmojis(false);
+      setChatNotice("");
       return;
     }
 
@@ -215,13 +217,19 @@ export function MatchChat({
 
   const removeComment = async (messageId: string) => {
     if (!moderationKey || deletingId) return;
+    const removedMessage = messages.find((message) => message.id === messageId);
+    deletedMessageIdsRef.current.add(messageId);
+    setMessages((prev) => prev.filter((message) => message.id !== messageId));
     setDeletingId(messageId);
     setChatNotice("");
     const result = await deleteChatMessage(safeRoom, messageId, moderationKey);
     if ("error" in result) {
+      deletedMessageIdsRef.current.delete(messageId);
+      if (removedMessage) {
+        setMessages((prev) => mergeChatLists(prev, [removedMessage]));
+      }
       setChatNotice(result.error);
     } else {
-      deletedMessageIdsRef.current.add(messageId);
       setMessages(result.payload.messages.filter((message) =>
         !deletedMessageIdsRef.current.has(message.id),
       ));
@@ -388,7 +396,7 @@ export function MatchChat({
           id={`chat-input-${safeRoom}`}
           type="text"
           className="chat-input"
-          placeholder="Write a message (links not allowed)…"
+          placeholder="Write a message…"
           maxLength={280}
           value={draft}
           onChange={(e) => {

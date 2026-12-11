@@ -164,21 +164,41 @@ export interface EspnMatchExtras {
   awayLastFive: MatchItem[];
 }
 
-const STOP_WORDS = new Set(["fc", "cf", "afc", "sc", "ac", "as", "ss", "ssc", "us", "cd", "rc", "rcd", "sv", "tsg", "vfb", "vfl", "rb", "1", "04", "05", "city", "united", "club", "de", "la", "el", "real"]);
+const STOP_WORDS = new Set(["fc", "cf", "afc", "sc", "ac", "as", "ss", "ssc", "us", "cd", "rc", "rcd", "sv", "tsg", "vfb", "vfl", "rb", "1", "04", "05", "club", "de", "la", "el", "real"]);
 
-function normalizeNameTokens(raw: string): string[] {
+const TEAM_NAME_ALIASES: Record<string, string> = {
+  "barca": "barcelona",
+  "man city": "manchester city",
+  "man united": "manchester united",
+  "man utd": "manchester united",
+  "manchester utd": "manchester united",
+  "paris sg": "paris saint germain",
+  "psg": "paris saint germain",
+};
+
+function normalizedTeamPhrase(raw: string): string {
   return raw
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+    .filter((word) => word.length >= 2 && !STOP_WORDS.has(word))
+    .join(" ");
+}
+
+function canonicalTeamName(raw: string): string {
+  const phrase = normalizedTeamPhrase(raw);
+  return TEAM_NAME_ALIASES[phrase] ?? phrase;
+}
+
+function normalizeNameTokens(raw: string): string[] {
+  return canonicalTeamName(raw).split(" ").filter(Boolean);
 }
 
 function teamSimilarity(a: string, b: string): number {
-  const cleanA = a.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-  const cleanB = b.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const cleanA = canonicalTeamName(a);
+  const cleanB = canonicalTeamName(b);
   if (!cleanA || !cleanB) return 0;
   if (cleanA === cleanB) return 3;
   if (cleanA.includes(cleanB) || cleanB.includes(cleanA)) return 2;

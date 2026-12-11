@@ -126,3 +126,88 @@ test("enriches match detail with ESPN starters, bench, substitutions, injuries, 
   assert.equal(extras.homeLastFive[0].home.shortName, "Newcastle United");
   assert.equal(extras.homeLastFive[0].away.shortName, "Everton");
 });
+
+test("matches common short-name aliases and extracts Tuesday ESPN goal scorers", async () => {
+  const fixtures = [
+    {
+      id: "barcelona-city",
+      home: "FC Barcelona",
+      away: "Manchester City",
+      requestedHome: "Barça",
+      requestedAway: "Man City",
+      scorer: "Fermín López",
+    },
+    {
+      id: "villa-psg",
+      home: "Aston Villa",
+      away: "Paris Saint-Germain",
+      requestedHome: "Aston Villa",
+      requestedAway: "PSG",
+      scorer: "Ousmane Dembélé",
+    },
+    {
+      id: "united-leipzig",
+      home: "Manchester United",
+      away: "RB Leipzig",
+      requestedHome: "Man United",
+      requestedAway: "RB Leipzig",
+      scorer: "Bruno Fernandes",
+    },
+  ];
+
+  const mockFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/scoreboard?dates=20261208")) {
+      return new Response(
+        JSON.stringify({
+          events: fixtures.map((fixture) => ({
+            id: fixture.id,
+            competitions: [
+              {
+                competitors: [
+                  { homeAway: "home", team: { displayName: fixture.home } },
+                  { homeAway: "away", team: { displayName: fixture.away } },
+                ],
+              },
+            ],
+          })),
+        }),
+        { status: 200 },
+      );
+    }
+
+    const fixture = fixtures.find((candidate) =>
+      url.includes(`/summary?event=${candidate.id}`),
+    );
+    if (fixture) {
+      return new Response(
+        JSON.stringify({
+          keyEvents: [
+            {
+              clock: { displayValue: "42'" },
+              type: { text: "Goal - Header" },
+              scoringPlay: true,
+              team: { displayName: fixture.home },
+              participants: [{ athlete: { displayName: fixture.scorer } }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response("Not found", { status: 404 });
+  };
+
+  const enricher = createEspnEnricher(mockFetch, () => Date.UTC(2026, 11, 8, 22, 0, 0));
+  for (const fixture of fixtures) {
+    const extras = await enricher.findMatchExtras({
+      competition: "CL",
+      utcDate: "2026-12-08T20:00:00Z",
+      homeName: fixture.requestedHome,
+      awayName: fixture.requestedAway,
+    });
+    assert.ok(extras, `expected ESPN match for ${fixture.id}`);
+    assert.equal(extras.goals[0]?.scorer, fixture.scorer);
+  }
+});

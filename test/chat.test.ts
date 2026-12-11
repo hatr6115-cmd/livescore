@@ -67,6 +67,25 @@ test("deletes a selected comment from match chat", async () => {
   assert.ok("error" in missing);
 });
 
+test("chat delete route stays fail-closed when no moderator key is configured", async () => {
+  const previousKey = process.env.CHAT_MODERATION_KEY;
+  delete process.env.CHAT_MODERATION_KEY;
+
+  try {
+    const response = await app.request(
+      "http://localhost/api/chat?room=missing-key-test&id=message-1",
+      { method: "DELETE" },
+    );
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      error: "Comment deletion is not configured on the server.",
+    });
+  } finally {
+    if (previousKey === undefined) delete process.env.CHAT_MODERATION_KEY;
+    else process.env.CHAT_MODERATION_KEY = previousKey;
+  }
+});
+
 test("chat delete route requires the configured moderator key", async () => {
   const previousKey = process.env.CHAT_MODERATION_KEY;
   process.env.CHAT_MODERATION_KEY = "carnetty";

@@ -77,7 +77,7 @@ export function Header() {
               />
             </svg>
           </span>
-          <span className="logo__text">Eddysports</span>
+          <span className="logo__text">EDDYSPORTS</span>
         </Link>
         <nav className="site-nav" aria-label="Primary">
           <NavLink to="/watch" className={navClass}>

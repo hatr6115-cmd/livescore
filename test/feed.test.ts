@@ -101,3 +101,95 @@ test("match detail gracefully returns basic when upstream returns 403", async ()
   assert.equal(detail.payload.state, "basic");
   assert.equal(detail.payload.detail, null);
 });
+
+test("match detail fills missing provider goal scorers from ESPN without dropping known scorers", async () => {
+  const mockFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input.toString();
+
+    if (url.includes("api.football-data.org/v4/matches/5002")) {
+      return new Response(
+        JSON.stringify({
+          id: 5002,
+          utcDate: "2026-12-08T20:00:00Z",
+          competition: { code: "CL" },
+          homeTeam: { name: "FC Barcelona", shortName: "Barça" },
+          awayTeam: { name: "Manchester City", shortName: "Man City" },
+          score: { fullTime: { home: 1, away: 1 } },
+          goals: [
+            {
+              minute: 30,
+              team: { shortName: "Barça" },
+              scorer: { name: "Fermín López" },
+            },
+            {
+              minute: 60,
+              team: { shortName: "Man City" },
+              scorer: null,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (url.includes("/uefa.champions/scoreboard?dates=20261208")) {
+      return new Response(
+        JSON.stringify({
+          events: [
+            {
+              id: "espn-tuesday-1",
+              competitions: [
+                {
+                  competitors: [
+                    { homeAway: "home", team: { displayName: "FC Barcelona" } },
+                    { homeAway: "away", team: { displayName: "Manchester City" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (url.includes("/uefa.champions/summary?event=espn-tuesday-1")) {
+      return new Response(
+        JSON.stringify({
+          keyEvents: [
+            {
+              clock: { displayValue: "30'" },
+              type: { text: "Goal - Header" },
+              scoringPlay: true,
+              team: { displayName: "FC Barcelona" },
+              participants: [{ athlete: { displayName: "Fermín López" } }],
+            },
+            {
+              clock: { displayValue: "60'" },
+              type: { text: "Goal" },
+              scoringPlay: true,
+              team: { displayName: "Manchester City" },
+              participants: [{ athlete: { displayName: "Erling Haaland" } }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response("Not found", { status: 404 });
+  };
+
+  const feed = createFeed({
+    token: "test-token",
+    now: () => Date.UTC(2026, 11, 8, 21, 0, 0),
+    fetchImpl: mockFetch,
+  });
+
+  const response = await feed.getMatchDetail(5002);
+  assert.equal(response.payload.state, "live");
+  assert.deepEqual(
+    response.payload.detail?.goals.map((goal) => goal.scorer),
+    ["Fermín López", "Erling Haaland"],
+  );
+});

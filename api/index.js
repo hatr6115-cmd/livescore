@@ -529,13 +529,29 @@ var COMP_TO_ESPN_LEAGUE = {
   FL1: "fra.1",
   CL: "uefa.champions"
 };
-var STOP_WORDS = /* @__PURE__ */ new Set(["fc", "cf", "afc", "sc", "ac", "as", "ss", "ssc", "us", "cd", "rc", "rcd", "sv", "tsg", "vfb", "vfl", "rb", "1", "04", "05", "city", "united", "club", "de", "la", "el", "real"]);
+var STOP_WORDS = /* @__PURE__ */ new Set(["fc", "cf", "afc", "sc", "ac", "as", "ss", "ssc", "us", "cd", "rc", "rcd", "sv", "tsg", "vfb", "vfl", "rb", "1", "04", "05", "club", "de", "la", "el", "real"]);
+var TEAM_NAME_ALIASES = {
+  "barca": "barcelona",
+  "man city": "manchester city",
+  "man united": "manchester united",
+  "man utd": "manchester united",
+  "manchester utd": "manchester united",
+  "paris sg": "paris saint germain",
+  "psg": "paris saint germain"
+};
+function normalizedTeamPhrase(raw) {
+  return raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((word) => word.length >= 2 && !STOP_WORDS.has(word)).join(" ");
+}
+function canonicalTeamName(raw) {
+  const phrase = normalizedTeamPhrase(raw);
+  return TEAM_NAME_ALIASES[phrase] ?? phrase;
+}
 function normalizeNameTokens(raw) {
-  return raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+  return canonicalTeamName(raw).split(" ").filter(Boolean);
 }
 function teamSimilarity(a, b) {
-  const cleanA = a.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-  const cleanB = b.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const cleanA = canonicalTeamName(a);
+  const cleanB = canonicalTeamName(b);
   if (!cleanA || !cleanB) return 0;
   if (cleanA === cleanB) return 3;
   if (cleanA.includes(cleanB) || cleanB.includes(cleanA)) return 2;
@@ -1027,6 +1043,52 @@ function normalizeMatchDetail(raw, fallbackId) {
     injuries
   };
 }
+function goalTeamKey(team) {
+  return (team ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(fc|cf|afc|sc|ac|club)\b/g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+function sameGoalEvent(a, b) {
+  if (a.minute === null || b.minute === null || a.minute !== b.minute) return false;
+  const teamA = goalTeamKey(a.team);
+  const teamB = goalTeamKey(b.team);
+  return !teamA || !teamB || teamA === teamB || teamA.includes(teamB) || teamB.includes(teamA) || a.scorer.trim().toLowerCase() === b.scorer.trim().toLowerCase();
+}
+function mergeGoalEvents(primary, fallback) {
+  const merged = [...primary];
+  const matchedPrimary = /* @__PURE__ */ new Set();
+  for (const fallbackGoal of fallback) {
+    const duplicateIndex = merged.findIndex(
+      (goal2, index) => !matchedPrimary.has(index) && sameGoalEvent(goal2, fallbackGoal)
+    );
+    if (duplicateIndex < 0) {
+      merged.push(fallbackGoal);
+      continue;
+    }
+    matchedPrimary.add(duplicateIndex);
+    const goal = merged[duplicateIndex];
+    merged[duplicateIndex] = {
+      ...fallbackGoal,
+      ...goal,
+      minute: goal.minute ?? fallbackGoal.minute,
+      injuryTime: goal.injuryTime ?? fallbackGoal.injuryTime,
+      type: goal.type === "REGULAR" ? fallbackGoal.type : goal.type,
+      team: goal.team ?? fallbackGoal.team,
+      scorer: goal.scorer || fallbackGoal.scorer,
+      assist: goal.assist ?? fallbackGoal.assist
+    };
+  }
+  return merged.sort((a, b) => (a.minute ?? Number.MAX_SAFE_INTEGER) - (b.minute ?? Number.MAX_SAFE_INTEGER));
+}
+function hasIncompleteGoalData(raw, normalized) {
+  const rawGoals = Array.isArray(raw.goals) ? raw.goals : [];
+  if (rawGoals.some(
+    (goal) => typeof goal?.scorer?.name !== "string" || goal.scorer.name.trim() === ""
+  ) || normalized.length < rawGoals.length) {
+    return true;
+  }
+  const homeScore = numOrNull(raw.score?.fullTime?.home);
+  const awayScore = numOrNull(raw.score?.fullTime?.away);
+  return homeScore !== null && awayScore !== null && normalized.length < homeScore + awayScore;
+}
 var H2H_CACHE_TTL_MS = 6e4;
 function normalizeH2H(raw) {
   const body = raw;
@@ -1296,7 +1358,8 @@ function createFeed(deps = {}) {
     let detail = normalizeMatchDetail(body, matchId);
     const code = body?.competition?.code;
     const utcDate = typeof body?.utcDate === "string" ? body.utcDate : null;
-    const needsEnrich = !detail.homeLineup?.lineup.length || !detail.awayLineup?.lineup.length || detail.goals.length === 0;
+    const incompleteGoals = hasIncompleteGoalData(body, detail.goals);
+    const needsEnrich = !detail.homeLineup?.lineup.length || !detail.awayLineup?.lineup.length || incompleteGoals;
     if (needsEnrich && code && isCompetitionCode(code) && utcDate && body.homeTeam && body.awayTeam) {
       const homeName = body.homeTeam.shortName?.trim() || body.homeTeam.name?.trim() || "";
       const awayName = body.awayTeam.shortName?.trim() || body.awayTeam.name?.trim() || "";
@@ -1312,7 +1375,7 @@ function createFeed(deps = {}) {
             ...detail,
             venue: detail.venue ?? extras.venue,
             attendance: detail.attendance ?? extras.attendance,
-            goals: detail.goals.length > 0 ? detail.goals : extras.goals,
+            goals: mergeGoalEvents(detail.goals, extras.goals),
             bookings: detail.bookings.length > 0 ? detail.bookings : extras.bookings,
             substitutions: detail.substitutions.length > 0 ? detail.substitutions : extras.substitutions,
             homeLineup: mergeLineup(detail.homeLineup, extras.homeLineup),
