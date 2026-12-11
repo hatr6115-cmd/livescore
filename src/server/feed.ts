@@ -179,13 +179,13 @@ function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
 
   const goals: MatchGoal[] = Array.isArray(m?.goals)
     ? m.goals
-        .filter((g) => typeof g?.scorer?.name === "string" && g.scorer.name.trim() !== "")
+        .filter((g) => g != null)
         .map((g) => ({
           minute: numOrNull(g.minute),
           injuryTime: numOrNull(g.injuryTime),
           type: g.type?.trim() || "REGULAR",
           team: g.team?.shortName?.trim() || g.team?.name?.trim() || null,
-          scorer: g.scorer!.name!.trim(),
+          scorer: g.scorer?.name?.trim() || "",
           assist: g.assist?.name?.trim() || null,
         }))
     : [];
@@ -252,7 +252,7 @@ function normalizeMatchDetail(raw: unknown, fallbackId: number): MatchDetail {
 }
 
 function goalTeamKey(team: string | null): string {
-  return (team ?? "")
+  const normalized = (team ?? "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -260,6 +260,12 @@ function goalTeamKey(team: string | null): string {
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+  return normalized
+    .replace(/\bmanchester\b/g, "man")
+    .replace(/\butd\b/g, "united")
+    .replace(/^barca$/, "barcelona")
+    .replace(/^psg$/, "paris saint germain");
 }
 
 function sameGoalEvent(a: MatchGoal, b: MatchGoal): boolean {

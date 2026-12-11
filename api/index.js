@@ -685,8 +685,8 @@ function normalizeEspnSummary(sum, comp, homeName, awayName) {
     const text = ev.text?.trim() ?? "";
     const minute = parseClockMinute(ev.clock?.displayValue);
     const team = ev.team?.shortDisplayName?.trim() || ev.team?.displayName?.trim() || null;
-    if (typeText === "goal" || ev.scoringPlay) {
-      const scorer = ev.participants?.[0]?.athlete?.displayName?.trim() || text.match(/Goal!\s+[^.]+\.\s+([^(]+)/)?.[1]?.trim() || "Goal";
+    if (typeText.includes("goal") || ev.scoringPlay) {
+      const scorer = ev.participants?.[0]?.athlete?.displayName?.trim() || text.match(/Goal!\s+[^.]+\.\s+([^(]+)/)?.[1]?.trim() || "";
       goals.push({
         minute,
         injuryTime: null,
@@ -999,12 +999,12 @@ function normalizeTeamLineup(team) {
 function normalizeMatchDetail(raw, fallbackId) {
   const m = raw;
   const referees = Array.isArray(m?.referees) ? m.referees.filter((r) => typeof r?.name === "string" && r.name.trim() !== "").map((r) => r.name.trim()) : [];
-  const goals = Array.isArray(m?.goals) ? m.goals.filter((g) => typeof g?.scorer?.name === "string" && g.scorer.name.trim() !== "").map((g) => ({
+  const goals = Array.isArray(m?.goals) ? m.goals.filter((g) => g != null).map((g) => ({
     minute: numOrNull(g.minute),
     injuryTime: numOrNull(g.injuryTime),
     type: g.type?.trim() || "REGULAR",
     team: g.team?.shortName?.trim() || g.team?.name?.trim() || null,
-    scorer: g.scorer.name.trim(),
+    scorer: g.scorer?.name?.trim() || "",
     assist: g.assist?.name?.trim() || null
   })) : [];
   const bookings = Array.isArray(m?.bookings) ? m.bookings.filter((b) => typeof b?.player?.name === "string" && b.player.name.trim() !== "").map((b) => ({
@@ -1044,7 +1044,8 @@ function normalizeMatchDetail(raw, fallbackId) {
   };
 }
 function goalTeamKey(team) {
-  return (team ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(fc|cf|afc|sc|ac|club)\b/g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normalized = (team ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(fc|cf|afc|sc|ac|club)\b/g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  return normalized.replace(/\bmanchester\b/g, "man").replace(/\butd\b/g, "united").replace(/^barca$/, "barcelona").replace(/^psg$/, "paris saint germain");
 }
 function sameGoalEvent(a, b) {
   if (a.minute === null || b.minute === null || a.minute !== b.minute) return false;

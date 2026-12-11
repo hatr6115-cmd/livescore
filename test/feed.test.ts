@@ -102,6 +102,38 @@ test("match detail gracefully returns basic when upstream returns 403", async ()
   assert.equal(detail.payload.detail, null);
 });
 
+test("match detail preserves a goal event when the provider omits its scorer", async () => {
+  const feed = createFeed({
+    token: "test-token",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          id: 5003,
+          goals: [
+            {
+              minute: 54,
+              team: { shortName: "Home" },
+              scorer: null,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  });
+
+  const response = await feed.getMatchDetail(5003);
+  assert.deepEqual(response.payload.detail?.goals, [
+    {
+      minute: 54,
+      injuryTime: null,
+      type: "REGULAR",
+      team: "Home",
+      scorer: "",
+      assist: null,
+    },
+  ]);
+});
+
 test("match detail fills missing provider goal scorers from ESPN without dropping known scorers", async () => {
   const mockFetch: typeof fetch = async (input) => {
     const url = typeof input === "string" ? input : input.toString();

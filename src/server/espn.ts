@@ -360,11 +360,11 @@ function normalizeEspnSummary(
     const minute = parseClockMinute(ev.clock?.displayValue);
     const team = ev.team?.shortDisplayName?.trim() || ev.team?.displayName?.trim() || null;
 
-    if (typeText === "goal" || ev.scoringPlay) {
+    if (typeText.includes("goal") || ev.scoringPlay) {
       const scorer =
         ev.participants?.[0]?.athlete?.displayName?.trim() ||
         text.match(/Goal!\s+[^.]+\.\s+([^(]+)/)?.[1]?.trim() ||
-        "Goal";
+        "";
       goals.push({
         minute,
         injuryTime: null,

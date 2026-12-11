@@ -186,7 +186,6 @@ test("matches common short-name aliases and extracts Tuesday ESPN goal scorers",
             {
               clock: { displayValue: "42'" },
               type: { text: "Goal - Header" },
-              scoringPlay: true,
               team: { displayName: fixture.home },
               participants: [{ athlete: { displayName: fixture.scorer } }],
             },

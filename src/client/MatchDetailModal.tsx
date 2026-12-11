@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { COMPETITION_BY_CODE } from "../shared/competitions";
+import { getGoalTimelineState } from "../shared/goal-timeline";
 import {
   type ClubDetail,
   type HeadToHeadPayload,
@@ -240,6 +241,30 @@ export function MatchDetailModal({
       ),
     [detail?.goals],
   );
+  const goalTimelineState = getGoalTimelineState(match, extra, {
+    loading: loadingExtra,
+    demoMode: payload.state === "demo",
+  });
+  const goalTimelineMessage = (() => {
+    switch (goalTimelineState) {
+      case "loading":
+        return "Loading scorer details…";
+      case "sample":
+        return "Sample fixtures do not include reliable scorer details.";
+      case "unavailable":
+        return "Match event details could not be loaded, so scorer information is unavailable. Please try again later.";
+      case "updating":
+        return "No goal events have arrived yet. This timeline refreshes automatically every 15 seconds during the match.";
+      case "no-goals":
+        return "No goals were recorded in this match.";
+      case "incomplete":
+        return live
+          ? "Some goals shown in the score do not have matching scorer events yet. This timeline refreshes automatically every 15 seconds."
+          : "The final score includes goals, but the match feed did not provide all scorer events.";
+      case "available":
+        return "Goal events are available.";
+    }
+  })();
 
   const homeStanding = useMemo(
     () => tableRows.find((r) => matchesTeam(match.home, r.team)) ?? null,
@@ -439,37 +464,42 @@ export function MatchDetailModal({
                   )}
                 </div>
                 {goals.length > 0 ? (
-                  <ul className="timeline goal-events__list">
-                    {goals.map((goal, idx) => (
-                      <li
-                        className={`goal-event${live && idx === goals.length - 1 ? " goal-event--latest" : ""}`}
-                        key={`${goal.minute}-${goal.scorer}-${idx}`}
-                      >
-                        <span className="timeline__min">
-                          {goal.minute !== null
-                            ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
-                            : "•"}
-                        </span>
-                        <span className="goal-event__details">
-                          <strong>{goal.scorer}</strong>
-                          <span className="muted goal-event__notes">
-                            {goal.type === "PENALTY" && "Penalty"}
-                            {goal.type === "OWN" && "Own goal"}
-                            {goal.assist ? `${goal.type === "PENALTY" || goal.type === "OWN" ? " · " : ""}Assist: ${goal.assist}` : ""}
+                  <>
+                    <ul className="timeline goal-events__list">
+                      {goals.map((goal, idx) => (
+                        <li
+                          className={`goal-event${live && idx === goals.length - 1 ? " goal-event--latest" : ""}`}
+                          key={`${goal.minute}-${goal.scorer}-${idx}`}
+                        >
+                          <span className="timeline__min">
+                            {goal.minute !== null
+                              ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
+                              : "•"}
                           </span>
-                        </span>
-                        {goal.team && <span className="muted timeline__team">{goal.team}</span>}
-                      </li>
-                    ))}
-                  </ul>
+                          <span className="goal-event__details">
+                            <strong>{goal.scorer.trim() || "Scorer not identified"}</strong>
+                            <span className="muted goal-event__notes">
+                              {goal.type === "PENALTY" && "Penalty"}
+                              {goal.type === "OWN" && "Own goal"}
+                              {goal.assist ? `${goal.type === "PENALTY" || goal.type === "OWN" ? " · " : ""}Assist: ${goal.assist}` : ""}
+                            </span>
+                          </span>
+                          {goal.team && <span className="muted timeline__team">{goal.team}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                    {goalTimelineState === "incomplete" && (
+                      <p className="goal-events__empty">{goalTimelineMessage}</p>
+                    )}
+                    {goalTimelineState !== "incomplete" &&
+                      goals.some((goal) => !goal.scorer.trim()) && (
+                        <p className="goal-events__empty">
+                          One or more scorer names were not supplied by the match feed.
+                        </p>
+                      )}
+                  </>
                 ) : (
-                  <p className="goal-events__empty">
-                    {loadingExtra
-                      ? "Loading scorer details…"
-                      : live
-                        ? "Scorer details haven’t arrived yet. This timeline refreshes automatically during the match."
-                        : "No scorer details were provided for this match."}
-                  </p>
+                  <p className="goal-events__empty">{goalTimelineMessage}</p>
                 )}
                 {live && <p className="goal-events__refresh">Checking for new goals every 15 seconds</p>}
               </section>
