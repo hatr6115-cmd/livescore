@@ -1395,7 +1395,7 @@ function createFeed(deps = {}) {
     detailCache.set(matchId, entry);
     return entry;
   }
-  async function getMatchDetail(matchId, forceFresh = false) {
+  async function getMatchDetail(matchId, forceFresh = false, fallbackContext) {
     if (!token) {
       return {
         payload: { state: "demo", detail: null, fetchedAt: null },
@@ -1449,18 +1449,25 @@ function createFeed(deps = {}) {
         };
       }
       const known = cache?.matches.find((m) => m.id === matchId) ?? historyCache?.matches.find((m) => m.id === matchId);
-      if (known) {
+      const context = known ? {
+        competition: known.competition,
+        utcDate: known.utcDate,
+        homeName: known.home.shortName || known.home.name,
+        awayName: known.away.shortName || known.away.name,
+        venue: known.venue
+      } : fallbackContext;
+      if (context) {
         const extras = await espn.findMatchExtras({
-          competition: known.competition,
-          utcDate: known.utcDate,
-          homeName: known.home.shortName || known.home.name,
-          awayName: known.away.shortName || known.away.name
+          competition: context.competition,
+          utcDate: context.utcDate,
+          homeName: context.homeName,
+          awayName: context.awayName
         });
         if (extras) {
           const fallbackDetail = {
             id: matchId,
             attendance: extras.attendance,
-            venue: extras.venue ?? known.venue,
+            venue: extras.venue ?? context.venue ?? null,
             referees: [],
             goals: extras.goals,
             bookings: extras.bookings,
@@ -2560,7 +2567,23 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
     return c.json({ error: "Invalid match id" }, 400);
   }
   const fresh = c.req.query("fresh") === "1";
-  const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
+  const competition = c.req.query("competition")?.trim().toUpperCase() ?? "";
+  const utcDate = c.req.query("date")?.trim() ?? "";
+  const homeName = c.req.query("home")?.trim().slice(0, 120) ?? "";
+  const awayName = c.req.query("away")?.trim().slice(0, 120) ?? "";
+  const rawVenue = c.req.query("venue")?.trim().slice(0, 160) ?? "";
+  const fallbackContext = isCompetitionCode(competition) && utcDate.length <= 40 && Number.isFinite(Date.parse(utcDate)) && homeName.length > 0 && awayName.length > 0 ? {
+    competition,
+    utcDate,
+    homeName,
+    awayName,
+    venue: rawVenue || null
+  } : void 0;
+  const { payload, status, cacheControl } = await feed.getMatchDetail(
+    matchId,
+    fresh,
+    fallbackContext
+  );
   return c.json(payload, status, { "Cache-Control": cacheControl });
 }).get("/matches/:id/head2head", async (c) => {
   const matchId = Number(c.req.param("id"));

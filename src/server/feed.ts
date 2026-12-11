@@ -346,6 +346,14 @@ export interface MatchDetailResponse {
   cacheControl: string;
 }
 
+export interface MatchDetailFallbackContext {
+  competition: MatchItem["competition"];
+  utcDate: string;
+  homeName: string;
+  awayName: string;
+  venue?: string | null;
+}
+
 interface CachedMatches {
   matches: MatchItem[];
   fetchedAt: number;
@@ -739,7 +747,11 @@ export function createFeed(deps: FeedDependencies = {}) {
     return entry;
   }
 
-  async function getMatchDetail(matchId: number, forceFresh = false): Promise<MatchDetailResponse> {
+  async function getMatchDetail(
+    matchId: number,
+    forceFresh = false,
+    fallbackContext?: MatchDetailFallbackContext,
+  ): Promise<MatchDetailResponse> {
     if (!token) {
       return {
         payload: { state: "demo", detail: null, fetchedAt: null },
@@ -800,18 +812,27 @@ export function createFeed(deps: FeedDependencies = {}) {
       const known =
         cache?.matches.find((m) => m.id === matchId) ??
         historyCache?.matches.find((m) => m.id === matchId);
-      if (known) {
+      const context = known
+        ? {
+            competition: known.competition,
+            utcDate: known.utcDate,
+            homeName: known.home.shortName || known.home.name,
+            awayName: known.away.shortName || known.away.name,
+            venue: known.venue,
+          }
+        : fallbackContext;
+      if (context) {
         const extras = await espn.findMatchExtras({
-          competition: known.competition,
-          utcDate: known.utcDate,
-          homeName: known.home.shortName || known.home.name,
-          awayName: known.away.shortName || known.away.name,
+          competition: context.competition,
+          utcDate: context.utcDate,
+          homeName: context.homeName,
+          awayName: context.awayName,
         });
         if (extras) {
           const fallbackDetail: MatchDetail = {
             id: matchId,
             attendance: extras.attendance,
-            venue: extras.venue ?? known.venue,
+            venue: extras.venue ?? context.venue ?? null,
             referees: [],
             goals: extras.goals,
             bookings: extras.bookings,

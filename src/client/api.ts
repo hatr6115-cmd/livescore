@@ -80,13 +80,23 @@ export async function fetchLiveSnapshot(
 }
 
 export async function fetchMatchDetail(
-  matchId: number,
+  match: MatchItem,
   signal?: AbortSignal,
   fresh = false,
 ): Promise<MatchDetailPayload> {
   try {
-    const suffix = fresh ? `?fresh=1&_=${Date.now()}` : "";
-    const res = await fetch(`/api/matches/${matchId}${suffix}`, {
+    const params = new URLSearchParams({
+      competition: match.competition,
+      date: match.utcDate,
+      home: match.home.shortName || match.home.name,
+      away: match.away.shortName || match.away.name,
+      venue: match.venue ?? "",
+    });
+    if (fresh) {
+      params.set("fresh", "1");
+      params.set("_", String(Date.now()));
+    }
+    const res = await fetch(`/api/matches/${match.id}?${params.toString()}`, {
       signal,
       cache: "no-store",
       headers: { Accept: "application/json" },

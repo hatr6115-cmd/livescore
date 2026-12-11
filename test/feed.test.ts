@@ -102,6 +102,72 @@ test("match detail gracefully returns basic when upstream returns 403", async ()
   assert.equal(detail.payload.detail, null);
 });
 
+test("match detail uses request fixture context for ESPN fallback on a cold instance", async () => {
+  const mockFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input.toString();
+
+    if (url.includes("api.football-data.org/v4/matches/5004")) {
+      return new Response("Forbidden", { status: 403 });
+    }
+
+    if (url.includes("/esp.1/scoreboard?dates=20261128")) {
+      return new Response(
+        JSON.stringify({
+          events: [
+            {
+              id: "espn-cold-instance",
+              competitions: [
+                {
+                  competitors: [
+                    { homeAway: "home", team: { displayName: "Real Betis" } },
+                    { homeAway: "away", team: { displayName: "Rayo Vallecano" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (url.includes("/esp.1/summary?event=espn-cold-instance")) {
+      return new Response(
+        JSON.stringify({
+          keyEvents: [
+            {
+              clock: { displayValue: "72'" },
+              type: { text: "Goal" },
+              scoringPlay: true,
+              team: { displayName: "Rayo Vallecano" },
+              participants: [{ athlete: { displayName: "Jorge de Frutos" } }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response("Not found", { status: 404 });
+  };
+
+  const feed = createFeed({ token: "test-token", fetchImpl: mockFetch });
+  const response = await feed.getMatchDetail(5004, false, {
+    competition: "PD",
+    utcDate: "2026-11-28T18:30:00Z",
+    homeName: "Real Betis",
+    awayName: "Rayo Vallecano",
+    venue: "Estadio de La Cartuja",
+  });
+
+  assert.equal(response.payload.state, "live");
+  assert.equal(response.payload.detail?.venue, "Estadio de La Cartuja");
+  assert.deepEqual(
+    response.payload.detail?.goals.map((goal) => goal.scorer),
+    ["Jorge de Frutos"],
+  );
+});
+
 test("match detail preserves a goal event when the provider omits its scorer", async () => {
   const feed = createFeed({
     token: "test-token",

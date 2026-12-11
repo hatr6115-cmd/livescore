@@ -163,7 +163,7 @@ export function MatchDetailModal({
       detailInFlight = true;
       if (showLoading) setLoadingExtra(true);
       try {
-        const result = await fetchMatchDetail(match.id, controller.signal, live);
+        const result = await fetchMatchDetail(match, controller.signal, live);
         if (!controller.signal.aborted) setExtra(result);
       } catch {
         // Keep the last successful detail response if a refresh fails

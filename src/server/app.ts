@@ -46,7 +46,30 @@ const api = new Hono()
       return c.json({ error: "Invalid match id" }, 400);
     }
     const fresh = c.req.query("fresh") === "1";
-    const { payload, status, cacheControl } = await feed.getMatchDetail(matchId, fresh);
+    const competition = c.req.query("competition")?.trim().toUpperCase() ?? "";
+    const utcDate = c.req.query("date")?.trim() ?? "";
+    const homeName = c.req.query("home")?.trim().slice(0, 120) ?? "";
+    const awayName = c.req.query("away")?.trim().slice(0, 120) ?? "";
+    const rawVenue = c.req.query("venue")?.trim().slice(0, 160) ?? "";
+    const fallbackContext =
+      isCompetitionCode(competition) &&
+      utcDate.length <= 40 &&
+      Number.isFinite(Date.parse(utcDate)) &&
+      homeName.length > 0 &&
+      awayName.length > 0
+        ? {
+            competition,
+            utcDate,
+            homeName,
+            awayName,
+            venue: rawVenue || null,
+          }
+        : undefined;
+    const { payload, status, cacheControl } = await feed.getMatchDetail(
+      matchId,
+      fresh,
+      fallbackContext,
+    );
     return c.json(payload, status, { "Cache-Control": cacheControl });
   })
   .get("/matches/:id/head2head", async (c) => {
