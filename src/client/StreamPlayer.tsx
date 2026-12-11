@@ -32,7 +32,10 @@ export function StreamPlayerModal({
   const hasServers = match.servers.length > 0;
   const canStreamNow = hasServers && isStreamWindowOpen(match);
   const current = playback.matchId === match.id;
-  const viewerCount = useViewerCount(current && canStreamNow ? match.id : null, canStreamNow);
+  const viewerCount = useViewerCount(
+    match.status === "live" ? match.id : null,
+    canStreamNow && match.status === "live",
+  );
 
   const pipSupported =
     typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
@@ -160,9 +163,15 @@ export function StreamPlayerModal({
                 <span className="tag">{formatDateTime(match.matchTime)}</span>
               )}
               {canStreamNow && (
-                <span className="viewer-count" aria-live="polite" title="People currently watching this match">
-                  <span aria-hidden="true">●</span>{" "}
-                  {viewerCount === null ? "—" : viewerCount} watching
+                <span
+                  className="stream-watching"
+                  title={viewerCount === null ? "You are watching this match" : `${viewerCount} people are watching live`}
+                  aria-label={viewerCount === null ? "Watching live" : `${viewerCount} people are watching live`}
+                >
+                  <span aria-hidden="true" />
+                  {viewerCount !== null && match.status === "live"
+                    ? `Watching · ${viewerCount} people`
+                    : "Watching"}
                 </span>
               )}
             </span>

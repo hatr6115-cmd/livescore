@@ -150,6 +150,28 @@ export function MatchDetailModal({
 
   useEffect(() => {
     const controller = new AbortController();
+    let detailInFlight = false;
+    setExtra(null);
+    setH2hPayload(null);
+    setHomeClub(null);
+    setAwayClub(null);
+    setTableRows([]);
+
+    const loadDetail = async (showLoading = false) => {
+      if (detailInFlight) return;
+      detailInFlight = true;
+      if (showLoading) setLoadingExtra(true);
+      try {
+        const result = await fetchMatchDetail(match.id, controller.signal, live);
+        if (!controller.signal.aborted) setExtra(result);
+      } catch {
+        // Keep the last successful detail response if a refresh fails
+      } finally {
+        detailInFlight = false;
+        if (showLoading && !controller.signal.aborted) setLoadingExtra(false);
+      }
+    };
+
     fetchVideos(controller.signal)
       .then((v) => {
         if (!controller.signal.aborted) setVideos(v.videos);
@@ -170,30 +192,33 @@ export function MatchDetailModal({
       setH2hPayload(null);
       setHomeClub(null);
       setAwayClub(null);
+      setLoadingExtra(false);
       return () => controller.abort();
     }
 
-    setLoadingExtra(true);
+    void loadDetail(true);
+    const detailInterval = live
+      ? window.setInterval(() => void loadDetail(), 15_000)
+      : null;
+
     Promise.all([
-      fetchMatchDetail(match.id, controller.signal),
       fetchMatchHeadToHead(match.id, controller.signal),
       match.home.id ? fetchClubDetail(match.home.id, controller.signal) : Promise.resolve(null),
       match.away.id ? fetchClubDetail(match.away.id, controller.signal) : Promise.resolve(null),
     ])
-      .then(([detailRes, h2hRes, homeRes, awayRes]) => {
+      .then(([h2hRes, homeRes, awayRes]) => {
         if (controller.signal.aborted) return;
-        setExtra(detailRes);
         setH2hPayload(h2hRes);
         setHomeClub(homeRes?.club ?? null);
         setAwayClub(awayRes?.club ?? null);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingExtra(false);
-      });
+      .catch(() => {});
 
-    return () => controller.abort();
-  }, [match.id, match.competition, match.home.id, match.away.id, payload.state]);
+    return () => {
+      controller.abort();
+      if (detailInterval !== null) window.clearInterval(detailInterval);
+    };
+  }, [match.id, match.competition, match.home.id, match.away.id, payload.state, live]);
 
   const handleCopyMatchLink = async () => {
     try {
@@ -208,6 +233,13 @@ export function MatchDetailModal({
   const detail = extra?.detail ?? null;
   const h2h = h2hPayload?.h2h ?? null;
   const venue = detail?.venue ?? match.venue ?? homeClub?.venue ?? null;
+  const goals = useMemo(
+    () =>
+      [...(detail?.goals ?? [])].sort(
+        (a, b) => (a.minute ?? Number.POSITIVE_INFINITY) - (b.minute ?? Number.POSITIVE_INFINITY),
+      ),
+    [detail?.goals],
+  );
 
   const homeStanding = useMemo(
     () => tableRows.find((r) => matchesTeam(match.home, r.team)) ?? null,
@@ -390,28 +422,57 @@ export function MatchDetailModal({
 
         {tab === "overview" && (
           <>
-            {detail && detail.goals.length > 0 && (
-              <div className="detail__section">
-                <h3>Goals</h3>
-                <ul className="timeline">
-                  {detail.goals.map((goal, idx) => (
-                    <li key={`${goal.minute}-${goal.scorer}-${idx}`}>
-                      <span className="timeline__min">
-                        {goal.minute !== null
-                          ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
-                          : "•"}
-                      </span>
-                      <span>
-                        <strong>{goal.scorer}</strong>
-                        {goal.type === "PENALTY" && " (pen)"}
-                        {goal.type === "OWN" && " (OG)"}
-                        {goal.assist ? ` · ast. ${goal.assist}` : ""}
-                      </span>
-                      {goal.team && <span className="muted timeline__team">{goal.team}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            {(live || isFinished(match.status)) && (
+              <section className="detail__section goal-events" aria-live={live ? "polite" : undefined}>
+                <div className="goal-events__head">
+                  <div>
+                    <h3>Goal timeline</h3>
+                    <p className="goal-events__sub">
+                      {goals.length === 1 ? "1 goal recorded" : `${goals.length} goals recorded`}
+                    </p>
+                  </div>
+                  {live && (
+                    <span className="goal-events__live">
+                      <span className="live-ticker__dot" aria-hidden="true" />
+                      Live updates
+                    </span>
+                  )}
+                </div>
+                {goals.length > 0 ? (
+                  <ul className="timeline goal-events__list">
+                    {goals.map((goal, idx) => (
+                      <li
+                        className={`goal-event${live && idx === goals.length - 1 ? " goal-event--latest" : ""}`}
+                        key={`${goal.minute}-${goal.scorer}-${idx}`}
+                      >
+                        <span className="timeline__min">
+                          {goal.minute !== null
+                            ? `${goal.minute}${goal.injuryTime ? `+${goal.injuryTime}` : ""}'`
+                            : "•"}
+                        </span>
+                        <span className="goal-event__details">
+                          <strong>{goal.scorer}</strong>
+                          <span className="muted goal-event__notes">
+                            {goal.type === "PENALTY" && "Penalty"}
+                            {goal.type === "OWN" && "Own goal"}
+                            {goal.assist ? `${goal.type === "PENALTY" || goal.type === "OWN" ? " · " : ""}Assist: ${goal.assist}` : ""}
+                          </span>
+                        </span>
+                        {goal.team && <span className="muted timeline__team">{goal.team}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="goal-events__empty">
+                    {loadingExtra
+                      ? "Loading scorer details…"
+                      : live
+                        ? "Scorer details haven’t arrived yet. This timeline refreshes automatically during the match."
+                        : "No scorer details were provided for this match."}
+                  </p>
+                )}
+                {live && <p className="goal-events__refresh">Checking for new goals every 15 seconds</p>}
+              </section>
             )}
 
             {detail && detail.bookings.length > 0 && (

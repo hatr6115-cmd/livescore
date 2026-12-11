@@ -82,9 +82,11 @@ export async function fetchLiveSnapshot(
 export async function fetchMatchDetail(
   matchId: number,
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<MatchDetailPayload> {
   try {
-    const res = await fetch(`/api/matches/${matchId}`, {
+    const suffix = fresh ? `?fresh=1&_=${Date.now()}` : "";
+    const res = await fetch(`/api/matches/${matchId}${suffix}`, {
       signal,
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -305,21 +307,22 @@ export async function fetchStreams(
 export async function fetchChatMessages(
   room: string,
   signal?: AbortSignal,
-): Promise<ChatPayload> {
+): Promise<ChatPayload | null> {
   try {
     const res = await fetch(`/api/chat?room=${encodeURIComponent(room)}`, {
       signal,
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
+    if (!res.ok) return null;
     const body = (await res.json()) as ChatPayload;
     if (!body || !Array.isArray(body.messages)) {
-      return { room, messages: [], persistence: "memory" };
+      return null;
     }
     return body;
   } catch (err) {
     if (signal?.aborted) throw err;
-    return { room, messages: [], persistence: "memory" };
+    return null;
   }
 }
 
@@ -339,5 +342,29 @@ export async function postChatMessage(
     return body && Array.isArray(body.messages) ? body : null;
   } catch {
     return null;
+  }
+}
+
+export async function deleteChatMessage(
+  room: string,
+  messageId: string,
+  moderationKey: string,
+): Promise<{ payload: ChatPayload } | { error: string }> {
+  const query = new URLSearchParams({ room, id: messageId });
+  try {
+    const res = await fetch(`/api/chat?${query}`, {
+      method: "DELETE",
+      headers: {
+        Accept: "application/json",
+        "X-Chat-Moderation-Key": moderationKey,
+      },
+      cache: "no-store",
+    });
+    const body = (await res.json()) as ChatPayload & { error?: string };
+    if (!res.ok) return { error: body?.error ?? "Couldn't delete that comment." };
+    if (!body || !Array.isArray(body.messages)) return { error: "Unexpected response from chat." };
+    return { payload: body };
+  } catch {
+    return { error: "Chat couldn't be reached. Try again." };
   }
 }

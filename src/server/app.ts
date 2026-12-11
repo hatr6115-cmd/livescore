@@ -150,6 +150,27 @@ const api = new Hono()
       return c.json({ error: result.error }, 400);
     }
     return c.json(result.payload, 201, { "Cache-Control": "no-store" });
+  })
+  .delete("/chat", async (c) => {
+    const configuredKey = process.env.CHAT_MODERATION_KEY?.trim();
+    if (!configuredKey) {
+      return c.json({ error: "Comment deletion is not configured on the server." }, 503);
+    }
+    if (c.req.header("x-chat-moderation-key") !== configuredKey) {
+      return c.json({ error: "Moderator access was denied." }, 403);
+    }
+
+    const room = sanitizeRoomId(c.req.query("room"));
+    const messageId = c.req.query("id")?.trim();
+    if (!room || !messageId || !/^[a-zA-Z0-9_-]{1,100}$/.test(messageId)) {
+      return c.json({ error: "Invalid chat comment." }, 400);
+    }
+
+    const result = await chat.deleteMessage(room, messageId);
+    if ("error" in result) {
+      return c.json({ error: result.error }, 404);
+    }
+    return c.json(result.payload, 200, { "Cache-Control": "no-store" });
   });
 
 export const app = new Hono();

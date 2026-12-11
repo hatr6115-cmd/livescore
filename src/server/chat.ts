@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatPayload } from "../shared/types";
+import { containsChatLink } from "../shared/chat";
 
 const MAX_MESSAGES_PER_ROOM = 80;
 const MAX_AUTHOR_LEN = 24;
@@ -91,6 +92,9 @@ export function createChat(deps: ChatDependencies = {}) {
     if (!text) {
       return { error: "Message cannot be empty." };
     }
+    if (containsChatLink(text)) {
+      return { error: "Links aren't allowed in match chat." };
+    }
 
     const author = sanitizeText(input.author, MAX_AUTHOR_LEN) || "Fan";
     const createdAt = new Date(now()).toISOString();
@@ -121,5 +125,43 @@ export function createChat(deps: ChatDependencies = {}) {
     return { message, payload };
   }
 
-  return { getMessages, postMessage };
+  async function deleteMessage(
+    room: string,
+    messageId: string,
+  ): Promise<{ payload: ChatPayload } | { error: string }> {
+    if (useKv) {
+      try {
+        const key = `eddysports:chat:${room}`;
+        const rawList = (await kvCommand(["LRANGE", key, 0, MAX_MESSAGES_PER_ROOM - 1])) as unknown;
+        if (!Array.isArray(rawList)) return { error: "Chat storage is unavailable." };
+
+        const rawMessage = rawList.find((item) => {
+          if (typeof item !== "string") return false;
+          try {
+            return (JSON.parse(item) as Partial<ChatMessage>)?.id === messageId;
+          } catch {
+            return false;
+          }
+        });
+        if (typeof rawMessage !== "string") return { error: "Comment not found." };
+
+        const removed = await kvCommand(["LREM", key, 1, rawMessage]);
+        if (Number(removed) < 1) return { error: "Comment was already removed." };
+      } catch {
+        return { error: "Chat storage is unavailable. Try again." };
+      }
+    } else {
+      const existing = memoryRooms.get(room) ?? [];
+      if (!existing.some((message) => message.id === messageId)) {
+        return { error: "Comment not found." };
+      }
+      memoryRooms.set(room, existing.filter((message) => message.id !== messageId));
+    }
+
+    const existingMemory = memoryRooms.get(room) ?? [];
+    memoryRooms.set(room, existingMemory.filter((message) => message.id !== messageId));
+    return { payload: await getMessages(room) };
+  }
+
+  return { getMessages, postMessage, deleteMessage };
 }

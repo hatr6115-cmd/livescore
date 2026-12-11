@@ -79,6 +79,12 @@ function isCompetitionCode(value) {
   return COMPETITION_CODES.includes(value);
 }
 
+// src/shared/chat.ts
+var CHAT_LINK_PATTERN = /\b(?:https?|ftp|mailto|javascript|data):[^\s]*|\bwww\.[^\s]*|\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\b(?:[/:?#][^\s]*)?/i;
+function containsChatLink(text) {
+  return CHAT_LINK_PATTERN.test(text);
+}
+
 // src/server/chat.ts
 var MAX_MESSAGES_PER_ROOM = 80;
 var MAX_AUTHOR_LEN = 24;
@@ -144,6 +150,9 @@ function createChat(deps = {}) {
     if (!text) {
       return { error: "Message cannot be empty." };
     }
+    if (containsChatLink(text)) {
+      return { error: "Links aren't allowed in match chat." };
+    }
     const author = sanitizeText(input.author, MAX_AUTHOR_LEN) || "Fan";
     const createdAt = new Date(now()).toISOString();
     const message = {
@@ -168,7 +177,38 @@ function createChat(deps = {}) {
     const payload = await getMessages(input.room);
     return { message, payload };
   }
-  return { getMessages, postMessage };
+  async function deleteMessage(room, messageId) {
+    if (useKv) {
+      try {
+        const key = `eddysports:chat:${room}`;
+        const rawList = await kvCommand(["LRANGE", key, 0, MAX_MESSAGES_PER_ROOM - 1]);
+        if (!Array.isArray(rawList)) return { error: "Chat storage is unavailable." };
+        const rawMessage = rawList.find((item) => {
+          if (typeof item !== "string") return false;
+          try {
+            return JSON.parse(item)?.id === messageId;
+          } catch {
+            return false;
+          }
+        });
+        if (typeof rawMessage !== "string") return { error: "Comment not found." };
+        const removed = await kvCommand(["LREM", key, 1, rawMessage]);
+        if (Number(removed) < 1) return { error: "Comment was already removed." };
+      } catch {
+        return { error: "Chat storage is unavailable. Try again." };
+      }
+    } else {
+      const existing = memoryRooms.get(room) ?? [];
+      if (!existing.some((message) => message.id === messageId)) {
+        return { error: "Comment not found." };
+      }
+      memoryRooms.set(room, existing.filter((message) => message.id !== messageId));
+    }
+    const existingMemory = memoryRooms.get(room) ?? [];
+    memoryRooms.set(room, existingMemory.filter((message) => message.id !== messageId));
+    return { payload: await getMessages(room) };
+  }
+  return { getMessages, postMessage, deleteMessage };
 }
 
 // src/shared/dates.ts
@@ -2547,6 +2587,24 @@ var api = new Hono().get("/health", (c) => c.json({ ok: true, mode: feed.mode() 
     return c.json({ error: result.error }, 400);
   }
   return c.json(result.payload, 201, { "Cache-Control": "no-store" });
+}).delete("/chat", async (c) => {
+  const configuredKey = process.env.CHAT_MODERATION_KEY?.trim();
+  if (!configuredKey) {
+    return c.json({ error: "Comment deletion is not configured on the server." }, 503);
+  }
+  if (c.req.header("x-chat-moderation-key") !== configuredKey) {
+    return c.json({ error: "Moderator access was denied." }, 403);
+  }
+  const room = sanitizeRoomId(c.req.query("room"));
+  const messageId = c.req.query("id")?.trim();
+  if (!room || !messageId || !/^[a-zA-Z0-9_-]{1,100}$/.test(messageId)) {
+    return c.json({ error: "Invalid chat comment." }, 400);
+  }
+  const result = await chat.deleteMessage(room, messageId);
+  if ("error" in result) {
+    return c.json({ error: result.error }, 404);
+  }
+  return c.json(result.payload, 200, { "Cache-Control": "no-store" });
 });
 var app = new Hono();
 app.use("*", trimTrailingSlash());
