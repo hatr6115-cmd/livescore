@@ -140,6 +140,11 @@ export function StreamPlayerModal({
           </div>
         </div>
       )}
+      {current && playback.attached && (
+        <span className="stream-brand" aria-label="Eddysports">
+          EDDYSPORTS
+        </span>
+      )}
     </>
   );
 
